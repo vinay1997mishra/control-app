@@ -132,19 +132,43 @@ class MainActivity : Activity() {
         if (token().isEmpty()) {
             statusText.text = current.label + " — login karo (owner email + password)"
             val email = input("Owner email")
+            // Owner login email pehle se bhara milega (2026-12-31:
+            // login nahi ho raha tha, email yaad nahi rehta).
+            email.setText("mishrajii7991@gmail.com")
             val pass = input("Owner password", password = true)
-            content.addView(label("Login — " + current.label))
+            content.addView(label("Login — ek baar, teeno app ke liye"))
             content.addView(email)
             content.addView(pass)
+            val showPass = CheckBox(this).apply {
+                text = "Password dikhao"
+                setTextColor(Color.WHITE)
+                setOnCheckedChangeListener { _, checked ->
+                    pass.inputType = if (checked)
+                        InputType.TYPE_CLASS_TEXT or
+                            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    else InputType.TYPE_CLASS_TEXT or
+                        InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    pass.setSelection(pass.text.length)
+                }
+            }
+            content.addView(showPass)
             content.addView(actionButton("Login") {
-                api("POST", "/api/ghost2/command/login", JSONObject()
-                    .put("email", email.text.toString().trim())
-                    .put("password", pass.text.toString()), auth = false) { json, err ->
-                    if (err != null) {
-                        statusText.text = "Login nahi hua: $err"
+                statusText.text = "Login ho raha hai..."
+                // Ek login, andar teeno app alag-alag login ho jayenge
+                // (2026-12-31: baar baar login na karna pade).
+                loginAll(email.text.toString().trim().lowercase(),
+                    pass.text.toString().trim()) { doneApps, err ->
+                    if (doneApps.isEmpty()) {
+                        statusText.text = when (err) {
+                            "unauthorized" ->
+                                "Login nahi hua: email ya password galat hai"
+                            "owner_auth_not_configured" ->
+                                "Login nahi hua: server par login band hai"
+                            else -> "Login nahi hua: $err"
+                        }
                     } else {
-                        saveToken(json!!.optString("token"))
-                        statusText.text = current.label + " login ho gaya"
+                        statusText.text = "Login ho gaya: " +
+                            doneApps.joinToString(", ")
                         showHome()
                     }
                 }
@@ -153,7 +177,7 @@ class MainActivity : Activity() {
         }
         statusText.text = current.label + " — login hai"
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val names = listOf("Chat", "Command", "Ban", "Report", "Seekha", "Phone")
+        val names = listOf("Chat", "Command", "Ban", "Report", "Seekha", "Phone", "Password")
         for ((i, name) in names.withIndex()) {
             val b = Button(this).apply {
                 text = name
@@ -165,7 +189,8 @@ class MainActivity : Activity() {
                         2 -> showBan()
                         3 -> showReport()
                         4 -> showActivity()
-                        else -> showPhone()
+                        5 -> showPhone()
+                        else -> showPassword()
                     }
                 }
             }
@@ -741,6 +766,132 @@ class MainActivity : Activity() {
                 }
                 out.text = sb.toString()
             }
+        }
+    }
+
+
+    /* Password change/reset (2026-12-31): purana password dekar
+       naya set karo, teeno app me ek saath badal jayega. */
+    private fun showPassword() {
+        content.removeAllViews()
+        statusText.text = "Password badlo — teeno app me ek saath"
+        val email = input("Owner email")
+        email.setText("mishrajii7991@gmail.com")
+        val cur = input("Purana password", password = true)
+        val newPw = input("Naya password", password = true)
+        val confirm = input("Naya password phir se", password = true)
+        content.addView(label("Password change / reset"))
+        content.addView(email)
+        content.addView(cur)
+        content.addView(newPw)
+        content.addView(confirm)
+        content.addView(actionButton("Password badal do") {
+            if (newPw.text.toString().trim().length < 6) {
+                statusText.text = "Naya password kam se kam 6 akshar ka rakho"
+                return@actionButton
+            }
+            if (newPw.text.toString().trim() !=
+                confirm.text.toString().trim()) {
+                statusText.text = "Dono naya password ek jaise nahi hain"
+                return@actionButton
+            }
+            statusText.text = "Password badal raha hai..."
+            changePasswordAll(email.text.toString().trim().lowercase(),
+                cur.text.toString().trim(),
+                newPw.text.toString().trim()) { doneApps, err ->
+                statusText.text = if (doneApps.isEmpty())
+                    "Password nahi badla: " +
+                        if (err == "unauthorized")
+                            "purana password galat hai" else "$err"
+                else "Password badal gaya: " + doneApps.joinToString(", ") +
+                    ". Ab naye password se login hoga."
+            }
+        })
+    }
+
+    private fun changePasswordAll(email: String, currentPw: String,
+        newPw: String, done: (List<String>, String?) -> Unit) {
+        thread {
+            val doneApps = mutableListOf<String>()
+            var lastErr: String? = null
+            for (app in apps) {
+                try {
+                    val tok = getSharedPreferences("ghost2", MODE_PRIVATE)
+                        .getString("token_" + app.id, "") ?: ""
+                    val conn = URL(app.base +
+                        "/api/ghost2/command/change-password")
+                        .openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 20000
+                    conn.setRequestProperty("X-App-Id", app.id)
+                    conn.setRequestProperty("x-owner-session", tok)
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.doOutput = true
+                    val body = JSONObject().put("email", email)
+                        .put("current_password", currentPw)
+                        .put("new_password", newPw).toString()
+                    conn.outputStream.use { it.write(body.toByteArray()) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream
+                        else conn.errorStream
+                    val text = BufferedReader(InputStreamReader(stream))
+                        .readText()
+                    val json = try { JSONObject(text) }
+                        catch (e: Exception) { JSONObject() }
+                    if (code in 200..299 && json.optBoolean("ok")) {
+                        doneApps.add(app.label)
+                    } else {
+                        lastErr = json.optString("error", "HTTP $code")
+                    }
+                } catch (e: Exception) {
+                    lastErr = e.message ?: "network error"
+                }
+            }
+            runOnUiThread { done(doneApps, lastErr) }
+        }
+    }
+
+    /* Ek login se teeno backend ka token le lo, har app ka token
+       alag save hota hai. Andar app badlo, dobara login nahi. */
+    private fun loginAll(email: String, password: String,
+        done: (List<String>, String?) -> Unit) {
+        thread {
+            val doneApps = mutableListOf<String>()
+            var lastErr: String? = null
+            for (app in apps) {
+                try {
+                    val conn = URL(app.base + "/api/ghost2/command/login")
+                        .openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 20000
+                    conn.setRequestProperty("X-App-Id", app.id)
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.doOutput = true
+                    val body = JSONObject().put("email", email)
+                        .put("password", password).toString()
+                    conn.outputStream.use { it.write(body.toByteArray()) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream
+                        else conn.errorStream
+                    val text = BufferedReader(InputStreamReader(stream))
+                        .readText()
+                    val json = try { JSONObject(text) }
+                        catch (e: Exception) { JSONObject() }
+                    val tok = json.optString("token")
+                    if (code in 200..299 && tok.isNotEmpty()) {
+                        getSharedPreferences("ghost2", MODE_PRIVATE).edit()
+                            .putString("token_" + app.id, tok).apply()
+                        doneApps.add(app.label)
+                    } else {
+                        lastErr = json.optString("error", "HTTP $code")
+                    }
+                } catch (e: Exception) {
+                    lastErr = e.message ?: "network error"
+                }
+            }
+            runOnUiThread { done(doneApps, lastErr) }
         }
     }
 
