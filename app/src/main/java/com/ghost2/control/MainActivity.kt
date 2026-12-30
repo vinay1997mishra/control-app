@@ -137,17 +137,18 @@ class MainActivity : Activity() {
         }
         statusText.text = current.label + " — login hai"
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val names = listOf("Command", "Ban", "Report", "Seekha", "Phone")
+        val names = listOf("Chat", "Command", "Ban", "Report", "Seekha", "Phone")
         for ((i, name) in names.withIndex()) {
             val b = Button(this).apply {
                 text = name
-                textSize = 12f
+                textSize = 11f
                 setOnClickListener {
                     when (i) {
-                        0 -> showCommand()
-                        1 -> showBan()
-                        2 -> showReport()
-                        3 -> showActivity()
+                        0 -> showChat()
+                        1 -> showCommand()
+                        2 -> showBan()
+                        3 -> showReport()
+                        4 -> showActivity()
                         else -> showPhone()
                     }
                 }
@@ -159,7 +160,8 @@ class MainActivity : Activity() {
             saveToken("")
             showHome()
         })
-        showCommand()
+        // Chat start: app khulte hi Ghost2 se baat wali chat.
+        showChat()
     }
 
     private fun screenBody(): LinearLayout {
@@ -168,6 +170,92 @@ class MainActivity : Activity() {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(body)
         return body
+    }
+
+    /* Ghost2 chat (2026-12-31): Ghost2 se baat. Likho ya voice
+       se bolo (hi-IN), jawab India wali Hindi awaaz me suno. */
+    private var chatInput: EditText? = null
+    private var chatSpeakReply = true
+
+    private fun showChat() {
+        val body = screenBody()
+        body.addView(label("Ghost2 se baat — " + current.label))
+        val messagesBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        body.addView(messagesBox)
+        fun addBubble(who: String, text: String) {
+            val t = label(
+                (if (who == "ghost") "Ghost: " else "Mr. Wrong: ") + text, 15f)
+            if (who == "ghost") {
+                t.setTextColor(Color.parseColor("#B9F6CA"))
+                t.setOnClickListener { speakHindi(text) }
+            }
+            messagesBox.addView(t)
+        }
+        api("GET", "/api/ghost2/chat/history?limit=50", null) { json, err ->
+            if (err != null) {
+                addBubble("ghost", "Purani chat nahi aayi: $err")
+                return@api
+            }
+            val msgs = json!!.optJSONArray("messages")
+            if (msgs == null || msgs.length() == 0) {
+                addBubble("ghost",
+                    "Mr. Wrong, mai Ghost hu. Bolo, kya baat hai?")
+            }
+            for (i in 0 until (msgs?.length() ?: 0)) {
+                val m = msgs!!.getJSONObject(i)
+                addBubble(m.optString("role"), m.optString("text"))
+            }
+        }
+        val msg = input("Ghost2 ko likho")
+        chatInput = msg
+        body.addView(msg)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(actionButton("Bhejo") {
+            val text = msg.text.toString().trim()
+            if (text.isEmpty()) return@actionButton
+            addBubble("owner", text)
+            msg.setText("")
+            statusText.text = "Ghost soch rahi hai..."
+            api("POST", "/api/ghost2/chat",
+                JSONObject().put("text", text)) { json, err ->
+                if (err != null) {
+                    addBubble("ghost", "Jawab nahi aaya: $err")
+                    statusText.text = current.label + " — login hai"
+                } else {
+                    val reply = json!!.optString("reply")
+                    addBubble("ghost", reply)
+                    statusText.text = current.label + " — login hai"
+                    if (chatSpeakReply) speakHindi(reply)
+                }
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(actionButton("Voice se bolo") {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Ghost2 ko bolo")
+            try { startActivityForResult(intent, 78) }
+            catch (e: Exception) {
+                statusText.text = "Voice nahi chala: " + e.message
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        body.addView(row)
+        val speakToggle = actionButton("") {}
+        fun refreshSpeak() {
+            speakToggle.text = if (chatSpeakReply)
+                "Jawab awaaz me: ON" else "Jawab awaaz me: OFF"
+        }
+        speakToggle.setOnClickListener {
+            chatSpeakReply = !chatSpeakReply
+            refreshSpeak()
+        }
+        refreshSpeak()
+        body.addView(speakToggle)
+        body.addView(label(
+            "Ghost ke jawab par touch karo to phir sunegi (Hindi awaaz).", 12f))
     }
 
     private fun showCommand() {
@@ -344,6 +432,12 @@ class MainActivity : Activity() {
             voiceDraftInput?.setText(said)
             statusText.text = "Voice draft ready — sun kar approve karo"
         }
+        if (requestCode == 78 && resultCode == RESULT_OK) {
+            val said = data?.getStringArrayListExtra(
+                RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
+            chatInput?.setText(said)
+            statusText.text = "Voice likh gaya — Bhejo dabao"
+        }
     }
 
     private fun showPhone() {
@@ -488,7 +582,9 @@ class MainActivity : Activity() {
                 val conn = URL(app.base + path).openConnection() as HttpURLConnection
                 conn.requestMethod = method
                 conn.connectTimeout = 15000
-                conn.readTimeout = 20000
+                // Chat me model sochta hai, zyada time do.
+                conn.readTimeout = if (path.startsWith("/api/ghost2/chat"))
+                    75000 else 20000
                 conn.setRequestProperty("X-App-Id", app.id)
                 if (auth && tok.isNotEmpty()) {
                     conn.setRequestProperty("x-owner-session", tok)
