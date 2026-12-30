@@ -1,7 +1,14 @@
 package com.ghost2.control
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.SpeechRecognizer
+import android.speech.tts.UtteranceProgressListener
 import android.graphics.Color
 import android.provider.Settings
 import android.speech.RecognizerIntent
@@ -71,6 +78,7 @@ class MainActivity : Activity() {
             val b = Button(this).apply {
                 text = app.label
                 setOnClickListener {
+                    stopContinuousVoice()
                     current = app
                     getSharedPreferences("ghost2", MODE_PRIVATE).edit()
                         .putString("current_app", app.id).apply()
@@ -143,6 +151,7 @@ class MainActivity : Activity() {
                 text = name
                 textSize = 11f
                 setOnClickListener {
+                    if (i != 0) stopContinuousVoice()
                     when (i) {
                         0 -> showChat()
                         1 -> showCommand()
@@ -157,6 +166,7 @@ class MainActivity : Activity() {
         }
         content.addView(tabs)
         content.addView(actionButton("Logout (" + current.label + ")") {
+            stopContinuousVoice()
             saveToken("")
             showHome()
         })
@@ -175,7 +185,14 @@ class MainActivity : Activity() {
     /* Ghost2 chat (2026-12-31): Ghost2 se baat. Likho ya voice
        se bolo (hi-IN), jawab India wali Hindi awaaz me suno. */
     private var chatInput: EditText? = null
-    private var chatSpeakReply = true
+    // Continuous voice: ek baar ON, jab tak Mr. Wrong band na kare
+    // chalti rahegi. Automatic band nahi hogi, jawab khud bolegi.
+    private var continuousVoice = false
+    private var chatBusy = false
+    private var speechRecognizer: SpeechRecognizer? = null
+    private val voiceHandler = Handler(Looper.getMainLooper())
+    private var chatSendText: ((String) -> Unit)? = null
+    private var refreshVoiceButton: (() -> Unit)? = null
 
     private fun showChat() {
         val body = screenBody()
@@ -189,7 +206,15 @@ class MainActivity : Activity() {
                 (if (who == "ghost") "Ghost: " else "Mr. Wrong: ") + text, 15f)
             if (who == "ghost") {
                 t.setTextColor(Color.parseColor("#B9F6CA"))
-                t.setOnClickListener { speakHindi(text) }
+                t.setOnClickListener {
+                    if (continuousVoice) {
+                        stopListeningOnly()
+                        speakHindi(text) {
+                            if (continuousVoice && !chatBusy)
+                                scheduleListening(400)
+                        }
+                    } else speakHindi(text)
+                }
             }
             messagesBox.addView(t)
         }
@@ -211,49 +236,83 @@ class MainActivity : Activity() {
         val msg = input("Ghost2 ko likho")
         chatInput = msg
         body.addView(msg)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(actionButton("Bhejo") {
-            val text = msg.text.toString().trim()
-            if (text.isEmpty()) return@actionButton
+        fun sendText(raw: String) {
+            val text = raw.trim()
+            if (text.isEmpty() || chatBusy) return
+            chatBusy = true
+            stopListeningOnly()
             addBubble("owner", text)
             msg.setText("")
             statusText.text = "Ghost soch rahi hai..."
             api("POST", "/api/ghost2/chat",
                 JSONObject().put("text", text)) { json, err ->
+                chatBusy = false
                 if (err != null) {
                     addBubble("ghost", "Jawab nahi aaya: $err")
-                    statusText.text = current.label + " — login hai"
+                    if (continuousVoice) {
+                        statusText.text = "Voice ON — sun rahi hu, bolo"
+                        scheduleListening(800)
+                    } else {
+                        statusText.text = current.label + " — login hai"
+                    }
                 } else {
                     val reply = json!!.optString("reply")
                     addBubble("ghost", reply)
-                    statusText.text = current.label + " — login hai"
-                    if (chatSpeakReply) speakHindi(reply)
+                    if (continuousVoice) {
+                        // Automatic bolegi, bolne ke baad khud sunne lagegi.
+                        statusText.text = "Ghost bol rahi hai..."
+                        speakHindi(reply) {
+                            if (continuousVoice && !chatBusy) {
+                                statusText.text = "Voice ON — sun rahi hu, bolo"
+                                scheduleListening(400)
+                            }
+                        }
+                    } else {
+                        statusText.text = current.label + " — login hai"
+                        // Har jawab voice me aayega.
+                        speakHindi(reply)
+                    }
                 }
             }
+        }
+        chatSendText = { sendText(it) }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(actionButton("Bhejo") {
+            sendText(msg.text.toString())
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(actionButton("Voice se bolo") {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Ghost2 ko bolo")
-            try { startActivityForResult(intent, 78) }
-            catch (e: Exception) {
-                statusText.text = "Voice nahi chala: " + e.message
+        val voiceButton = actionButton("") {}
+        fun refreshVoice() {
+            voiceButton.text = if (continuousVoice)
+                "Voice band karo" else "Voice ON karo (ek baar)"
+        }
+        refreshVoiceButton = { refreshVoice() }
+        voiceButton.setOnClickListener {
+            if (continuousVoice) {
+                stopContinuousVoice()
+                statusText.text = current.label + " — login hai"
+            } else {
+                continuousVoice = true
+                refreshVoice()
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    statusText.text = "Mic ki permission do, phir voice chalegi"
+                    requestPermissions(
+                        arrayOf(Manifest.permission.RECORD_AUDIO), 79)
+                } else {
+                    statusText.text = "Voice ON — sun rahi hu, bolo"
+                    startListening()
+                }
             }
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        refreshVoice()
+        row.addView(voiceButton, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(row)
-        val speakToggle = actionButton("") {}
-        fun refreshSpeak() {
-            speakToggle.text = if (chatSpeakReply)
-                "Jawab awaaz me: ON" else "Jawab awaaz me: OFF"
-        }
-        speakToggle.setOnClickListener {
-            chatSpeakReply = !chatSpeakReply
-            refreshSpeak()
-        }
-        refreshSpeak()
-        body.addView(speakToggle)
+        body.addView(label(
+            "Voice ek baar ON karo — phir har baar button nahi. " +
+                "Ghost khud sunegi, khud jawab bolegi, phir khud " +
+                "sunne lagegi. Band tum karoge tabhi band hogi.", 12f))
+        // Har jawab voice me aayega, isliye OFF wala toggle nahi hai.
+        body.addView(label("Har jawab voice me aayega.", 12f))
         body.addView(label(
             "Ghost ke jawab par touch karo to phir sunegi (Hindi awaaz).", 12f))
     }
@@ -410,18 +469,170 @@ class MainActivity : Activity() {
     private var tts: TextToSpeech? = null
     private var voiceDraftInput: EditText? = null
 
-    private fun speakHindi(text: String) {
+    private var ttsOnDone: (() -> Unit)? = null
+
+    private fun speakHindi(text: String, onDone: (() -> Unit)? = null) {
+        if (text.isBlank()) { onDone?.invoke(); return }
+        ttsOnDone = onDone
+        fun speakNow() {
+            tts?.language = Locale("hi", "IN")
+            tts?.setOnUtteranceProgressListener(
+                object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) {
+                        runOnUiThread {
+                            val cb = ttsOnDone; ttsOnDone = null
+                            cb?.invoke()
+                        }
+                    }
+                    @Deprecated("deprecated")
+                    override fun onError(id: String?) {
+                        runOnUiThread {
+                            val cb = ttsOnDone; ttsOnDone = null
+                            cb?.invoke()
+                        }
+                    }
+                })
+            val r = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null,
+                "ghost2-" + System.currentTimeMillis())
+            if (r == TextToSpeech.ERROR) {
+                val cb = ttsOnDone; ttsOnDone = null; cb?.invoke()
+            }
+        }
         if (tts == null) {
             tts = TextToSpeech(this) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    tts?.language = Locale("hi", "IN")
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ghost2")
+                runOnUiThread {
+                    if (status == TextToSpeech.SUCCESS) speakNow()
+                    else {
+                        val cb = ttsOnDone; ttsOnDone = null; cb?.invoke()
+                    }
                 }
             }
-        } else {
-            tts?.language = Locale("hi", "IN")
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ghost2")
+        } else speakNow()
+    }
+
+    /* Continuous voice engine: ON rehne par sunna -> khud bhejna ->
+       jawab automatic bolna -> phir sunna. Chup rehne / samajh na
+       aane par bhi band nahi hogi, khud phir sunne lagegi. Sirf
+       Mr. Wrong ke "Voice band karo" se band hogi. */
+    private fun scheduleListening(delayMs: Long) {
+        voiceHandler.removeCallbacksAndMessages(null)
+        voiceHandler.postDelayed({
+            if (continuousVoice && !chatBusy) startListening()
+        }, delayMs)
+    }
+
+    private fun stopListeningOnly() {
+        voiceHandler.removeCallbacksAndMessages(null)
+        try { speechRecognizer?.cancel() } catch (e: Exception) {}
+    }
+
+    private fun stopContinuousVoice() {
+        continuousVoice = false
+        voiceHandler.removeCallbacksAndMessages(null)
+        try { speechRecognizer?.cancel() } catch (e: Exception) {}
+        try { speechRecognizer?.destroy() } catch (e: Exception) {}
+        speechRecognizer = null
+        try { tts?.stop() } catch (e: Exception) {}
+        ttsOnDone = null
+        refreshVoiceButton?.invoke()
+    }
+
+    private fun startListening() {
+        if (!continuousVoice || chatBusy) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) {
+            statusText.text = "Mic ki permission do, phir voice chalegi"
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 79)
+            return
         }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            statusText.text = "Is phone par voice sunna nahi chala"
+            scheduleListening(3000)
+            return
+        }
+        if (speechRecognizer == null) {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer?.setRecognitionListener(
+                object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        if (continuousVoice && !chatBusy)
+                            statusText.text = "Voice ON — sun rahi hu, bolo"
+                    }
+                    override fun onBeginningOfSpeech() {
+                        if (continuousVoice)
+                            statusText.text = "Sun rahi hu..."
+                    }
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onError(error: Int) {
+                        // Chup / samajh nahi aaya / network — band
+                        // nahi hogi, khud phir sunne lagegi.
+                        if (!continuousVoice || chatBusy) return
+                        if (error ==
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                            statusText.text =
+                                "Mic ki permission do, phir voice chalegi"
+                            requestPermissions(
+                                arrayOf(Manifest.permission.RECORD_AUDIO), 79)
+                            return
+                        }
+                        scheduleListening(700)
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val said = results?.getStringArrayList(
+                            SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()?.trim().orEmpty()
+                        if (!continuousVoice) return
+                        if (said.isEmpty()) {
+                            scheduleListening(500)
+                        } else {
+                            chatInput?.setText(said)
+                            chatSendText?.invoke(said)
+                        }
+                    }
+                    override fun onPartialResults(partial: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.startListening(intent)
+        } catch (e: Exception) {
+            scheduleListening(1000)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 79 && continuousVoice) {
+            if (grantResults.firstOrNull() ==
+                PackageManager.PERMISSION_GRANTED) {
+                statusText.text = "Voice ON — sun rahi hu, bolo"
+                startListening()
+            } else {
+                statusText.text =
+                    "Mic permission nahi mili — Voice ON karke permission do"
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        stopContinuousVoice()
+        try { tts?.shutdown() } catch (e: Exception) {}
+        tts = null
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
