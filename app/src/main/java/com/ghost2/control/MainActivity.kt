@@ -501,7 +501,7 @@ class MainActivity : Activity() {
                     it.locale.language == "hi" }
                 if (voice != null) tts?.voice = voice
             } catch (e: Exception) {}
-            tts?.setSpeechRate(0.92f)
+            tts?.setSpeechRate(1.0f)
             tts?.setPitch(1.0f)
             tts?.setOnUtteranceProgressListener(
                 object : UtteranceProgressListener() {
