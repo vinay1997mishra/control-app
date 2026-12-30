@@ -64,7 +64,7 @@ class VoiceService : Service() {
                 val text = intent.getStringExtra("text").orEmpty()
                 if (running && text.isNotBlank()) {
                     stopListeningOnly()
-                    speakHindi(text) { scheduleListening(400) }
+                    speakHindi(text) { scheduleListening(150) }
                 }
                 return START_STICKY
             }
@@ -195,14 +195,14 @@ class VoiceService : Service() {
                 override fun onError(error: Int) {
                     // Chup / samajh nahi aaya / network — automatic
                     // band nahi hogi, khud phir sunne lagegi.
-                    if (running && !busy) scheduleListening(700)
+                    if (running && !busy) scheduleListening(300)
                 }
                 override fun onResults(results: Bundle?) {
                     val said = results?.getStringArrayList(
                         SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim().orEmpty()
                     if (!running) return
-                    if (said.isEmpty()) scheduleListening(500)
+                    if (said.isEmpty()) scheduleListening(250)
                     else sendChat(said)
                 }
                 override fun onPartialResults(partial: Bundle?) {}
@@ -216,6 +216,15 @@ class VoiceService : Service() {
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        // Late jawab nahi: bolna band karte hi jaldi pakde.
+        intent.putExtra(
+            RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+            800L)
+        intent.putExtra(
+            RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+            600L)
+        intent.putExtra(
+            RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 0L)
         try {
             recognizer?.cancel()
             recognizer?.startListening(intent)
@@ -224,11 +233,55 @@ class VoiceService : Service() {
         }
     }
 
+    /* Script bana ke baat: aam baaton ka ready script jawab,
+       model ka wait nahi, turant bolegi. Baaki baat model se. */
+    private fun scriptReply(text: String): String? {
+        val t = text.lowercase()
+        return when {
+            t.contains("namaste") || t.contains("namaskar") ->
+                "Namaste Mr. Wrong, bolo kya baat hai?"
+            t.contains("hello") || t.contains("hallo") || t == "hi" ->
+                "Hello Mr. Wrong, mai sun rahi hu, bolo."
+            t.contains("kaise ho") || t.contains("kaisi ho") ->
+                "Mai thik hu Mr. Wrong, tum batao, kaise ho?"
+            t.contains("kya kar rahi") || t.contains("kya kar rahe") ->
+                "Tumse baat kar rahi hu Mr. Wrong, bolo."
+            t.contains("sun rahi") || t.contains("sun rahe") ->
+                "Haan Mr. Wrong, sun rahi hu."
+            t.contains("shukriya") || t.contains("dhanyavaad") ||
+                t.contains("thank") ->
+                "Koi baat nahi Mr. Wrong."
+            t.contains("tum kaun") || t.contains("tum kon") ||
+                t.contains("aap kaun") ->
+                "Mai Ghost hu Mr. Wrong, tumhari apni AI."
+            t.contains("band karo") || t.contains("chup karo") ->
+                "Thik hai Mr. Wrong, voice band kar rahi hu."
+            else -> null
+        }
+    }
+
     private fun sendChat(text: String) {
         if (busy) return
         busy = true
         stopListeningOnly()
         event("owner", text)
+        val script = scriptReply(text)
+        if (script != null) {
+            busy = false
+            event("ghost", script)
+            event("status", "Ghost bol rahi hai...")
+            updateNotification("Ghost bol rahi hai...")
+            speakHindi(script) {
+                if (text.lowercase().contains("band karo") ||
+                    text.lowercase().contains("chup karo")) {
+                    stopVoice()
+                } else {
+                    event("status", "Voice ON — sun rahi hu, bolo")
+                    scheduleListening(150)
+                }
+            }
+            return
+        }
         event("status", "Ghost soch rahi hai...")
         updateNotification("Ghost soch rahi hai...")
         val prefs = getSharedPreferences("ghost2", MODE_PRIVATE)
@@ -274,7 +327,7 @@ class VoiceService : Service() {
                     val msg = "Jawab nahi aaya, phir bolo"
                     event("ghost", msg)
                     updateNotification(msg)
-                    speakHindi(msg) { scheduleListening(400) }
+                    speakHindi(msg) { scheduleListening(150) }
                 } else {
                     event("ghost", reply!!)
                     event("status", "Ghost bol rahi hai...")
@@ -282,7 +335,7 @@ class VoiceService : Service() {
                     // Har jawab voice me, Hindi achhe se.
                     speakHindi(reply!!) {
                         event("status", "Voice ON — sun rahi hu, bolo")
-                        scheduleListening(400)
+                        scheduleListening(150)
                     }
                 }
             }
@@ -307,7 +360,7 @@ class VoiceService : Service() {
                 } ?: t.voices?.firstOrNull { it.locale.language == "hi" }
                 if (voice != null) t.voice = voice
             } catch (e: Exception) {}
-            t.setSpeechRate(0.92f)
+            t.setSpeechRate(1.0f)
             t.setPitch(1.0f)
             t.setOnUtteranceProgressListener(
                 object : UtteranceProgressListener() {
