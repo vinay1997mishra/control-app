@@ -73,7 +73,11 @@ class MainActivity : Activity() {
             setPadding(0, 8, 0, 8)
         }
         root.addView(statusText)
+        // Andar se app badalne ka option (2026-12-31): upar teeno
+        // app ke button hamesha dikhenge, jo chuna hai wo alag rang.
+        root.addView(label("App badlo:", 13f))
         val appRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val appButtons = mutableListOf<Button>()
         for (app in apps) {
             val b = Button(this).apply {
                 text = app.label
@@ -81,10 +85,22 @@ class MainActivity : Activity() {
                     current = app
                     getSharedPreferences("ghost2", MODE_PRIVATE).edit()
                         .putString("current_app", app.id).apply()
+                    for ((i, btn) in appButtons.withIndex()) {
+                        btn.setBackgroundColor(
+                            if (apps[i].id == current.id)
+                                Color.parseColor("#7B1FA2")
+                            else Color.parseColor("#333333"))
+                        btn.setTextColor(Color.WHITE)
+                    }
                     if (continuousVoice) startVoiceService()
                     showHome()
                 }
             }
+            b.setBackgroundColor(
+                if (app.id == current.id) Color.parseColor("#7B1FA2")
+                else Color.parseColor("#333333"))
+            b.setTextColor(Color.WHITE)
+            appButtons.add(b)
             appRow.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
         }
         root.addView(appRow)
