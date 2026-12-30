@@ -1,6 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Device pe bane Google accounts padhne ke liye (runtime pe maangi jayegi) -->
+    <uses-permission android:name="android.permission.GET_ACCOUNTS" />
+
+    <!-- Android 11+ package visibility: bahar browser kholne aur accounts dekhn-e ke liye -->
+    <queries>
+        <package android:name="com.android.chrome" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.accounts.AccountAuthenticator" />
+        </intent>
+    </queries>
+
     <application
         android:label="Ghost2 Control"
         android:theme="@android:style/Theme.Material.NoActionBar"

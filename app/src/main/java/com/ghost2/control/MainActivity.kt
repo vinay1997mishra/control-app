@@ -1,11 +1,22 @@
 package com.ghost2.control
 
+import android.Manifest
+import android.accounts.AccountManager
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.*
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.ApiException
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -131,17 +142,19 @@ class MainActivity : Activity() {
         }
         statusText.text = current.label + " — login hai"
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val names = listOf("Command", "Ban", "Report", "Seekha/Kiya")
+        val names = listOf("Command", "Ban", "Report", "Seekha/Kiya", "Web", "Google")
         for ((i, name) in names.withIndex()) {
             val b = Button(this).apply {
                 text = name
-                textSize = 12f
+                textSize = 10f
                 setOnClickListener {
                     when (i) {
                         0 -> showCommand()
                         1 -> showBan()
                         2 -> showReport()
-                        else -> showActivity()
+                        3 -> showActivity()
+                        4 -> showWeb()
+                        else -> showGoogle()
                     }
                 }
             }
@@ -308,6 +321,121 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showWeb() {
+        val body = screenBody()
+        body.addView(label("Chrome / WebView — " + current.label))
+        body.addView(label(
+            "Link ko Chrome me kholo, kisi browser me kholo, ya app ke andar WebView me.", 13f))
+        val url = input("https:// URL likho")
+        body.addView(url)
+        body.addView(actionButton("Chrome me kholo") { openInChrome(url.text.toString()) })
+        body.addView(actionButton("Kisi bhi browser me kholo") { openInBrowser(url.text.toString()) })
+        body.addView(actionButton("App ke andar kholo (WebView)") {
+            openInWebView(url.text.toString())
+        })
+    }
+
+    private fun normalizeUrl(raw: String): String {
+        val t = raw.trim()
+        return if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
+    }
+
+    private fun openInChrome(raw: String) {
+        if (raw.trim().isEmpty()) { statusText.text = "URL khaali hai"; return }
+        val chrome = Intent(Intent.ACTION_VIEW, Uri.parse(normalizeUrl(raw)))
+            .setPackage("com.android.chrome")
+        try {
+            startActivity(chrome)
+        } catch (e: Exception) {
+            statusText.text = "Chrome nahi mila, default browser me khola"
+            openInBrowser(raw)
+        }
+    }
+
+    private fun openInBrowser(raw: String) {
+        if (raw.trim().isEmpty()) { statusText.text = "URL khaali hai"; return }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalizeUrl(raw))))
+        } catch (e: Exception) {
+            statusText.text = "Browser nahi khula: " + (e.message ?: "no browser")
+        }
+    }
+
+    private fun openInWebView(raw: String) {
+        if (raw.trim().isEmpty()) { statusText.text = "URL khaali hai"; return }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#14101F"))
+        }
+        container.addView(Button(this).apply {
+            text = "← Band karo"
+            setOnClickListener { setContentView(root); showHome() }
+        })
+        val web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = WebViewClient()
+            loadUrl(normalizeUrl(raw))
+        }
+        container.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(container)
+    }
+
+    private fun showGoogle() {
+        val body = screenBody()
+        body.addView(label("Google account — " + current.label))
+        body.addView(label(
+            "Chrome ka apna login doosre app ko share nahi hota. Phone ka Google " +
+                "account yahan dikhta hai aur usse sign in hota hai.", 13f))
+        val out = label("", 14f)
+        body.addView(actionButton("Sign in with Google") { googleSignIn() })
+        body.addView(actionButton("Phone ke Google accounts dikhao") {
+            listGoogleAccounts(out)
+        })
+        body.addView(out)
+    }
+
+    private fun googleSignIn() {
+        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestEmail()
+            .requestIdToken(GOOGLE_WEB_CLIENT_ID)
+            .build()
+        val client = GoogleSignIn.getClient(this, options)
+        startActivityForResult(client.signInIntent, RC_SIGN_IN)
+    }
+
+    private fun listGoogleAccounts(out: TextView) {
+        if (checkSelfPermission(Manifest.permission.GET_ACCOUNTS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.GET_ACCOUNTS), RC_ACCOUNTS)
+            out.text = "Account permission maangi — allow karke 'dikhao' dobara dabao."
+            return
+        }
+        val accounts = AccountManager.get(this).getAccountsByType("com.google")
+        out.text = if (accounts.isEmpty()) "Koi Google account nahi mila."
+        else accounts.joinToString("\n") { "• " + it.name }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != RC_SIGN_IN) return
+        try {
+            val acct: GoogleSignInAccount = GoogleSignIn.getSignedInAccountFromIntent(data)
+                .getResult(ApiException::class.java)
+            statusText.text = "Google login: " + (acct.email ?: acct.displayName ?: "ok")
+        } catch (e: ApiException) {
+            statusText.text = "Google login fail (code " + e.statusCode + ")"
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == RC_ACCOUNTS) showGoogle()
+    }
+
     private fun api(
         method: String, path: String, body: JSONObject?,
         auth: Boolean = true, done: (JSONObject?, String?) -> Unit,
@@ -350,5 +478,14 @@ class MainActivity : Activity() {
             }
             runOnUiThread { done(result, error) }
         }
+    }
+
+    companion object {
+        private const val RC_SIGN_IN = 9001
+        private const val RC_ACCOUNTS = 1001
+
+        // Google Cloud Console -> APIs & Services -> Credentials -> OAuth 2.0 Client (Web)
+        // ka client ID yahan daalo. Warna "Sign in with Google" fail hoga.
+        private const val GOOGLE_WEB_CLIENT_ID = "YOUR_WEB_CLIENT_ID.apps.googleusercontent.com"
     }
 }
