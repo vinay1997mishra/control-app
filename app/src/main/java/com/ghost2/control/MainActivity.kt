@@ -193,7 +193,7 @@ class MainActivity : Activity() {
         }
         statusText.text = current.label + " — login hai"
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val names = listOf("Chat", "Command", "Ban", "Report", "Seekha", "Phone", "Password")
+        val names = listOf("Chat", "Command", "Ban", "Report", "Seekha", "Phone", "Password", "Panel")
         for ((i, name) in names.withIndex()) {
             val b = Button(this).apply {
                 text = name
@@ -206,7 +206,8 @@ class MainActivity : Activity() {
                         3 -> showReport()
                         4 -> showActivity()
                         5 -> showPhone()
-                        else -> showPassword()
+                        6 -> showPassword()
+                        else -> showPanel()
                     }
                 }
             }
@@ -785,6 +786,156 @@ class MainActivity : Activity() {
         }
     }
 
+
+
+    /* Owner Panel app ke andar (2026-12-31): Treasury + Manage,
+       teeno app alag — upar se app badlo, wahi app ka panel. */
+    private fun showPanel() {
+        content.removeAllViews()
+        statusText.text = current.label + " Owner Panel"
+        val out = label("", 13f)
+        fun show(json: JSONObject?, err: String?) {
+            out.text = if (err != null) "Error: $err"
+                else json.toString()
+        }
+        fun key() = "panel-" + System.currentTimeMillis() + "-" +
+            (1000..9999).random()
+        fun confirm(title: String, run: () -> Unit) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(current.label + " me ye kaam pakka karna hai?")
+                .setPositiveButton("Haan") { _, _ -> run() }
+                .setNegativeButton("Nahi", null).show()
+        }
+        // Treasury
+        content.addView(label("Treasury — " + current.label, 20f))
+        val bal = label("Balance: ...", 18f)
+        content.addView(bal)
+        fun loadBal() {
+            api("GET", "/api/owner/treasury", null) { json, err ->
+                bal.text = if (err != null) "Balance nahi mila: $err"
+                    else "Balance: " + json!!.optLong("balance") + " coins"
+            }
+        }
+        loadBal()
+        content.addView(actionButton("Balance refresh") { loadBal() })
+        val adjAmt = input("Amount (add / deduct)")
+        content.addView(adjAmt)
+        content.addView(actionButton("Treasury me add") {
+            confirm("Treasury add") {
+                api("POST", "/api/owner/treasury/adjust", JSONObject()
+                    .put("delta", adjAmt.text.toString().trim().toLongOrNull() ?: 0)
+                    .put("idempotency_key", key())) { j, e -> show(j, e); loadBal() }
+            }
+        })
+        content.addView(actionButton("Treasury se deduct") {
+            confirm("Treasury deduct") {
+                api("POST", "/api/owner/treasury/adjust", JSONObject()
+                    .put("delta", -(adjAmt.text.toString().trim().toLongOrNull() ?: 0))
+                    .put("idempotency_key", key())) { j, e -> show(j, e); loadBal() }
+            }
+        })
+        val sendId = input("User ID (coins bhejne ke liye)")
+        val sendAmt = input("Amount")
+        val sendType = input("Wallet type: normal / coinseller / merchant")
+        sendType.setText("normal")
+        content.addView(sendId); content.addView(sendAmt)
+        content.addView(sendType)
+        content.addView(actionButton("ID ko coins bhejo") {
+            confirm("Coins bhejo") {
+                api("POST", "/api/owner/treasury/transfer", JSONObject()
+                    .put("to_user_id", sendId.text.toString().trim())
+                    .put("amount", sendAmt.text.toString().trim().toLongOrNull() ?: 0)
+                    .put("wallet_type", sendType.text.toString().trim())
+                    .put("idempotency_key", key())) { j, e -> show(j, e); loadBal() }
+            }
+        })
+        content.addView(actionButton("ID se coins wapas lo") {
+            confirm("Coins wapas") {
+                api("POST", "/api/owner/treasury/withdraw", JSONObject()
+                    .put("from_user_id", sendId.text.toString().trim())
+                    .put("amount", sendAmt.text.toString().trim().toLongOrNull() ?: 0)
+                    .put("wallet_type", sendType.text.toString().trim())
+                    .put("idempotency_key", key())) { j, e -> show(j, e); loadBal() }
+            }
+        })
+        content.addView(actionButton("ID ki history") {
+            api("GET", "/api/owner/treasury/history?user_id=" +
+                java.net.URLEncoder.encode(sendId.text.toString().trim(), "UTF-8"),
+                null) { j, e -> show(j, e) }
+        })
+        // Manage
+        content.addView(label("Manage — " + current.label, 20f))
+        val uId = input("User ID")
+        content.addView(uId)
+        content.addView(actionButton("ID ki jaankari") {
+            api("GET", "/api/owner/user-detail?user_id=" +
+                java.net.URLEncoder.encode(uId.text.toString().trim(), "UTF-8"),
+                null) { j, e -> show(j, e) }
+        })
+        val uName = input("Naya naam")
+        content.addView(uName)
+        content.addView(actionButton("Naam badlo") {
+            api("POST", "/api/owner/user-manage", JSONObject()
+                .put("user_id", uId.text.toString().trim())
+                .put("display_name", uName.text.toString().trim()))
+                { j, e -> show(j, e) }
+        })
+        val uVip = input("VIP level 0-18")
+        content.addView(uVip)
+        content.addView(actionButton("VIP set karo") {
+            api("POST", "/api/owner/user-manage", JSONObject()
+                .put("user_id", uId.text.toString().trim())
+                .put("vip_level", uVip.text.toString().trim().toIntOrNull() ?: 0))
+                { j, e -> show(j, e) }
+        })
+        content.addView(actionButton("Ban") {
+            confirm("Ban") {
+                api("POST", "/api/owner/user-manage", JSONObject()
+                    .put("user_id", uId.text.toString().trim())
+                    .put("banned", true)) { j, e -> show(j, e) }
+            }
+        })
+        content.addView(actionButton("Unban") {
+            api("POST", "/api/owner/user-manage", JSONObject()
+                .put("user_id", uId.text.toString().trim())
+                .put("banned", false)) { j, e -> show(j, e) }
+        })
+        val wAmt = input("Wallet amount")
+        val wAsset = input("coins ya diamonds")
+        wAsset.setText("coins")
+        content.addView(wAmt); content.addView(wAsset)
+        content.addView(actionButton("Wallet me add") {
+            confirm("Wallet add") {
+                api("POST", "/api/owner/wallet-adjust", JSONObject()
+                    .put("user_id", uId.text.toString().trim())
+                    .put("asset", wAsset.text.toString().trim())
+                    .put("delta", wAmt.text.toString().trim().toLongOrNull() ?: 0)
+                    .put("idempotency_key", key())) { j, e -> show(j, e) }
+            }
+        })
+        content.addView(actionButton("Wallet se deduct") {
+            confirm("Wallet deduct") {
+                api("POST", "/api/owner/wallet-adjust", JSONObject()
+                    .put("user_id", uId.text.toString().trim())
+                    .put("asset", wAsset.text.toString().trim())
+                    .put("delta", -(wAmt.text.toString().trim().toLongOrNull() ?: 0))
+                    .put("idempotency_key", key())) { j, e -> show(j, e) }
+            }
+        })
+        val uPos = input("Position: normal / coinseller / merchant")
+        uPos.setText("normal")
+        content.addView(uPos)
+        content.addView(actionButton("Position set karo") {
+            confirm("Position") {
+                api("POST", "/api/owner/position", JSONObject()
+                    .put("user_id", uId.text.toString().trim())
+                    .put("position", uPos.text.toString().trim())
+                    .put("idempotency_key", key())) { j, e -> show(j, e) }
+            }
+        })
+        content.addView(out)
+    }
 
     /* Password change/reset (2026-12-31): purana password dekar
        naya set karo, teeno app me ek saath badal jayega. */
