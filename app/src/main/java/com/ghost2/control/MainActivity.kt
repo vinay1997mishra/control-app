@@ -1,7 +1,11 @@
 package com.ghost2.control
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
+import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
@@ -68,6 +72,8 @@ class MainActivity : Activity() {
                 text = app.label
                 setOnClickListener {
                     current = app
+                    getSharedPreferences("ghost2", MODE_PRIVATE).edit()
+                        .putString("current_app", app.id).apply()
                     showHome()
                 }
             }
@@ -131,7 +137,7 @@ class MainActivity : Activity() {
         }
         statusText.text = current.label + " — login hai"
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val names = listOf("Command", "Ban", "Report", "Seekha/Kiya")
+        val names = listOf("Command", "Ban", "Report", "Seekha", "Phone")
         for ((i, name) in names.withIndex()) {
             val b = Button(this).apply {
                 text = name
@@ -141,7 +147,8 @@ class MainActivity : Activity() {
                         0 -> showCommand()
                         1 -> showBan()
                         2 -> showReport()
-                        else -> showActivity()
+                        3 -> showActivity()
+                        else -> showPhone()
                     }
                 }
             }
@@ -305,6 +312,166 @@ class MainActivity : Activity() {
                 sb.append("\n")
             }
             out.text = sb.toString()
+        }
+    }
+
+
+    /* Phone bridge: owner permission se phone ke apps. Reply
+       draft pehle dikhta hai, approve ke baad hi jata hai.
+       Voice: India wali Hindi (hi-IN) sunna + bolna. */
+    private var tts: TextToSpeech? = null
+    private var voiceDraftInput: EditText? = null
+
+    private fun speakHindi(text: String) {
+        if (tts == null) {
+            tts = TextToSpeech(this) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    tts?.language = Locale("hi", "IN")
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ghost2")
+                }
+            }
+        } else {
+            tts?.language = Locale("hi", "IN")
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ghost2")
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 77 && resultCode == RESULT_OK) {
+            val said = data?.getStringArrayListExtra(
+                RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
+            voiceDraftInput?.setText(said)
+            statusText.text = "Voice draft ready — sun kar approve karo"
+        }
+    }
+
+    private fun showPhone() {
+        val body = screenBody()
+        val prefs = getSharedPreferences("ghost2", MODE_PRIVATE)
+        body.addView(label("Phone Bridge — " + current.label))
+        body.addView(label(
+            "1) Accessibility settings me Ghost2 Phone Bridge ON karo. " +
+                "2) Yahan bridge ON karo. Password/OTP/paisa band hai. " +
+                "Reply draft approve ke baad hi jayega.", 13f))
+        val out = label("", 14f)
+        body.addView(actionButton("Accessibility settings kholo") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        val toggle = actionButton("") {}
+        fun refreshToggle() {
+            toggle.text = if (prefs.getBoolean("bridge_on", false))
+                "Bridge ON hai — band karo" else "Bridge OFF hai — ON karo"
+        }
+        toggle.setOnClickListener {
+            val nowOn = !prefs.getBoolean("bridge_on", false)
+            prefs.edit().putBoolean("bridge_on", nowOn)
+                .putString("current_app", current.id).apply()
+            refreshToggle()
+            statusText.text = if (nowOn) "Bridge ON" else "Bridge OFF"
+        }
+        refreshToggle()
+        body.addView(toggle)
+        val pkg = input("App package (jaise com.whatsapp)")
+        body.addView(pkg)
+        body.addView(actionButton("App kholo") {
+            api("POST", "/api/ghost2/phone/command", JSONObject()
+                .put("action", "open_app")
+                .put("params", JSONObject()
+                    .put("package", pkg.text.toString().trim()))) { _, err ->
+                out.text = err ?: "Command gaya — app khul raha hoga"
+            }
+        })
+        body.addView(actionButton("Screen padho") {
+            api("POST", "/api/ghost2/phone/command", JSONObject()
+                .put("action", "read_screen")
+                .put("params", JSONObject())) { _, err ->
+                out.text = err ?: "Command gaya — result niche status me"
+            }
+        })
+        body.addView(label("Reply draft (approve bina nahi jayega)"))
+        val draft = input("Reply likho ya voice se bolo")
+        voiceDraftInput = draft
+        body.addView(draft)
+        body.addView(actionButton("Voice se bolo (Hindi)") {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Reply bolo")
+            try { startActivityForResult(intent, 77) }
+            catch (e: Exception) { out.text = "Voice nahi chala: " + e.message }
+        })
+        body.addView(actionButton("Draft suno (Hindi awaaz)") {
+            speakHindi(draft.text.toString())
+        })
+        body.addView(actionButton("Draft banao") {
+            api("POST", "/api/ghost2/phone/draft", JSONObject()
+                .put("text", draft.text.toString().trim())
+                .put("kind", "voice")) { _, err ->
+                if (err == null) { draft.setText(""); showPhone() }
+                else out.text = "Draft nahi bana: $err"
+            }
+        })
+        body.addView(out)
+        val draftsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        body.addView(draftsBox)
+        api("GET", "/api/ghost2/phone/drafts", null) { json, err ->
+            if (err != null) { out.text = "Draft list nahi aayi: $err"; return@api }
+            val drafts = json!!.optJSONArray("drafts")
+            if (drafts == null || drafts.length() == 0) {
+                draftsBox.addView(label("Koi draft pending nahi.", 14f))
+            }
+            for (i in 0 until (drafts?.length() ?: 0)) {
+                val d = drafts!!.getJSONObject(i)
+                val text = d.optString("text")
+                draftsBox.addView(label("DRAFT: $text", 15f))
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                row.addView(actionButton("Suno") { speakHindi(text) },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(actionButton("Approve + bhejo") {
+                    api("POST", "/api/ghost2/phone/draft/decide", JSONObject()
+                        .put("draft_id", d.optString("draft_id"))
+                        .put("approve", true)) { _, e2 ->
+                        if (e2 == null) showPhone()
+                        else out.text = "Approve nahi hua: $e2"
+                    }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(actionButton("Reject") {
+                    api("POST", "/api/ghost2/phone/draft/decide", JSONObject()
+                        .put("draft_id", d.optString("draft_id"))
+                        .put("approve", false)) { _, e2 ->
+                        if (e2 == null) showPhone()
+                        else out.text = "Reject nahi hua: $e2"
+                    }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                draftsBox.addView(row)
+            }
+        }
+        api("GET", "/api/ghost2/phone/status", null) { json, err ->
+            if (err == null && json != null) {
+                val recent = json.optJSONArray("recent")
+                val sb = StringBuilder()
+                sb.append("Phone: ")
+                    .append(if (json.optBoolean("phone_seen")) "juda hai" else "nahi juda")
+                    .append(" | bridge: ")
+                    .append(if (json.optBoolean("bridge_on")) "ON" else "OFF")
+                    .append(" | app: ").append(json.optString("current_package"))
+                    .append("\n")
+                for (i in 0 until (recent?.length() ?: 0)) {
+                    val r = recent!!.getJSONObject(i)
+                    sb.append(r.optString("action")).append(": ")
+                        .append(r.optString("status"))
+                    val res = r.optString("result")
+                    if (res.isNotEmpty()) sb.append(" — ").append(res.take(300))
+                    sb.append("\n")
+                }
+                out.text = sb.toString()
+            }
         }
     }
 
