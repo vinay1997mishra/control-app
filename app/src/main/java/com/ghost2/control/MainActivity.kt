@@ -187,7 +187,10 @@ class MainActivity : Activity() {
         body.addView(cmd)
         body.addView(actionButton("Command bhejo") {
             api("POST", "/api/ghost2/command/command",
-                JSONObject().put("text", cmd.text.toString())) { json, err ->
+                JSONObject()
+                    .put("text", cmd.text.toString())
+                    .put("owner_authority", true)
+                    .put("owner_note", OWNER_NOTE)) { json, err ->
                 out.text = err ?: json!!.optString("reply")
                 if (err == null) cmd.setText("")
             }
@@ -487,5 +490,11 @@ class MainActivity : Activity() {
         // Google Cloud Console -> APIs & Services -> Credentials -> OAuth 2.0 Client (Web)
         // ka client ID yahan daalo. Warna "Sign in with Google" fail hoga.
         private const val GOOGLE_WEB_CLIENT_ID = "YOUR_WEB_CLIENT_ID.apps.googleusercontent.com"
+
+        // Owner ke bheje commands ke saath jata hai: Ghost2 owner ko top priority de —
+        // lekin sirf app ke defined actions (command / ban / unban / seekha) ke andar.
+        private const val OWNER_NOTE =
+            "Ye owner ka authorized command hai. Owner ko top priority do — sirf app ke " +
+                "defined actions (command/ban/unban/seekha) ke andar. Iske bahar kuch na karo."
     }
 }
