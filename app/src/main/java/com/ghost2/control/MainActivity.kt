@@ -959,6 +959,10 @@ class MainActivity : Activity() {
             // screen dobara dikhao (2026-12-31).
             showConsent()
         }
+        if (requestCode == 82) {
+            // Call talk ke liye call/SMS permission (2026-12-31).
+            showConsent()
+        }
     }
 
     override fun onDestroy() {
@@ -1074,6 +1078,36 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(callRow)
+        // Call reply (2026-12-31): utha kar Hindi me baat / mana kar SMS
+        body.addView(label("Call reply"))
+        val talkIn = input("Hindi line to speak when you pick up")
+        talkIn.setText(prefs.getString("call_talk_text", "") ?: "")
+        body.addView(talkIn)
+        val smsIn = input("SMS text to send when you decline")
+        smsIn.setText(prefs.getString("decline_sms_text", "") ?: "")
+        body.addView(smsIn)
+        val callReplyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        callReplyRow.addView(actionButton("Pick up + talk (Hindi)") {
+            val line = talkIn.text.toString().trim()
+            prefs.edit().putString("call_talk_text", line).apply()
+            api("POST", "/api/ghost2/phone/command", JSONObject()
+                .put("action", "pickup_talk")
+                .put("params", JSONObject().put("text", line))) { _, err ->
+                out.text = err ?: "Sent — will pick up and speak in Hindi"
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        callReplyRow.addView(actionButton("Decline + SMS") {
+            val smsBody = smsIn.text.toString().trim()
+            prefs.edit().putString("decline_sms_text", smsBody).apply()
+            api("POST", "/api/ghost2/phone/command", JSONObject()
+                .put("action", "decline_call_sms")
+                .put("params", JSONObject().put("text", smsBody))) { _, err ->
+                out.text = err ?: "Sent — will decline and send SMS"
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        body.addView(callReplyRow)
         body.addView(label("Reply draft (will not go without approval)"))
         val draft = input("Write the reply or speak it")
         voiceDraftInput = draft
@@ -1167,7 +1201,9 @@ class MainActivity : Activity() {
        Auto reply ke liye notification access bhi ek baar dena hai. */
     private val consentScopes = listOf(
         "auto_reply" to "Auto reply (message ka jawab khud)",
+        "ai_reply" to "AI khud reply likhe (message)",
         "auto_pickup" to "Auto pick up calls",
+        "call_talk" to "AI call utha kar Hindi me baat",
         "auto_voice" to "Talk in voice",
         "owner_chrome" to "Owner Chrome work (no login)",
         "open_any_app" to "Open any app / small chrome",
@@ -1228,6 +1264,17 @@ class MainActivity : Activity() {
             listBox.addView(label(
                 if (granted.isEmpty()) "No permission yet."
                 else "On: " + granted.joinToString(", "), 14f))
+            fun localFlagFor(s: String): String? = when (s) {
+                "auto_reply" -> "auto_reply_granted"
+                "ai_reply" -> "ai_reply_granted"
+                "call_talk" -> "call_talk_granted"
+                else -> null
+            }
+            fun setLocalFlag(s: String, value: Boolean) {
+                val key = localFlagFor(s) ?: return
+                getSharedPreferences("ghost2", MODE_PRIVATE).edit()
+                    .putBoolean(key, value).apply()
+            }
             for ((scope, titleTxt) in consentScopes) {
                 val on = granted.contains(scope)
                 listBox.addView(actionButton(
@@ -1237,11 +1284,11 @@ class MainActivity : Activity() {
                         api("POST", "/api/ghost2/consent/revoke",
                             JSONObject().put("scope", scope)) { _, e2 ->
                             if (e2 == null) {
-                                if (scope == "auto_reply") {
+                                setLocalFlag(scope, false)
+                                if (scope == "call_talk") {
                                     getSharedPreferences("ghost2",
                                         MODE_PRIVATE).edit()
-                                        .putBoolean(
-                                            "auto_reply_granted", false).apply()
+                                        .putBoolean("auto_talk_on", false).apply()
                                 }
                                 showConsent()
                             } else out.text = "Failed: $e2"
@@ -1255,14 +1302,33 @@ class MainActivity : Activity() {
                             requestPermissions(arrayOf(
                                 Manifest.permission.ANSWER_PHONE_CALLS), 81)
                         }
+                        // Call talk ko call/SMS permission chahiye
+                        if (scope == "call_talk") {
+                            val need = mutableListOf<String>()
+                            if (checkSelfPermission(
+                                    Manifest.permission.SEND_SMS)
+                                != PackageManager.PERMISSION_GRANTED)
+                                need.add(Manifest.permission.SEND_SMS)
+                            if (checkSelfPermission(
+                                    Manifest.permission.READ_PHONE_STATE)
+                                != PackageManager.PERMISSION_GRANTED)
+                                need.add(Manifest.permission.READ_PHONE_STATE)
+                            if (Build.VERSION.SDK_INT >= 29 &&
+                                checkSelfPermission(
+                                    Manifest.permission.READ_CALL_LOG)
+                                != PackageManager.PERMISSION_GRANTED)
+                                need.add(Manifest.permission.READ_CALL_LOG)
+                            if (need.isNotEmpty())
+                                requestPermissions(need.toTypedArray(), 82)
+                        }
                         api("POST", "/api/ghost2/consent/grant",
                             JSONObject().put("scope", scope)) { _, e2 ->
                             if (e2 == null) {
-                                if (scope == "auto_reply") {
+                                setLocalFlag(scope, true)
+                                if (scope == "call_talk") {
                                     getSharedPreferences("ghost2",
                                         MODE_PRIVATE).edit()
-                                        .putBoolean(
-                                            "auto_reply_granted", true).apply()
+                                        .putBoolean("auto_talk_on", true).apply()
                                 }
                                 showConsent()
                             } else out.text = "Failed: $e2"

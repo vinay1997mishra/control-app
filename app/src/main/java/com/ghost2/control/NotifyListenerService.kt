@@ -42,7 +42,8 @@ class NotifyListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val s = sbn ?: return
-        try { handle(s) } catch (e: Exception) { /* chup-chaap agla */ }
+        // Network (AI reply) ho sakti hai, isliye alag thread par.
+        thread { try { handle(s) } catch (e: Exception) { /* chup-chaap agla */ } }
     }
 
     private fun handle(s: StatusBarNotification) {
@@ -58,10 +59,16 @@ class NotifyListenerService : NotificationListenerService() {
         if (SENSITIVE.containsMatchIn(incoming)) return
         val key = s.key ?: (s.packageName + "|" + incoming)
         val now = System.currentTimeMillis()
-        recent.entries.removeAll { it.value < now - 600000 }
-        if ((recent[key] ?: 0L) > now - 60000) return
-        recent[key] = now
-        val reply = (prefs.getString("auto_reply_text", "") ?: "").trim()
+        synchronized(recent) {
+            recent.entries.removeAll { it.value < now - 600000 }
+            if ((recent[key] ?: 0L) > now - 60000) return
+            recent[key] = now
+        }
+        val fixed = (prefs.getString("auto_reply_text", "") ?: "").trim()
+        // AI mode (2026-12-31): Ghost khud jawab likhe; model band
+        // ho to fixed text fallback.
+        val aiOn = prefs.getBoolean("ai_reply_granted", false)
+        val reply = if (aiOn) aiReply(prefs, incoming).ifBlank { fixed } else fixed
         if (reply.isBlank()) return
         val sent = tryDirectReply(n, reply)
         if (sent) {
@@ -71,6 +78,39 @@ class NotifyListenerService : NotificationListenerService() {
                 try { logAutoReply(appId, reply) } catch (e: Exception) {}
             }
         }
+    }
+
+    /* AI reply (2026-12-31): backend se model ka likha jawab laata
+       hai. Password/OTP/paisa wale message par khali (chup). */
+    private fun aiReply(prefs: android.content.SharedPreferences,
+                        incoming: String): String {
+        val appId = prefs.getString("current_app", "tinni") ?: "tinni"
+        val base = bases[appId] ?: bases["tinni"]!!
+        val token = prefs.getString("token_" + appId, "") ?: ""
+        return try {
+            val conn = URL(base + "/api/ghost2/phone/auto/ai-reply")
+                .openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 15000
+            // Model thanda ho to pehla jawab der se — isliye lamba
+            conn.readTimeout = 75000
+            conn.setRequestProperty("X-App-Id", appId)
+            if (token.isNotEmpty())
+                conn.setRequestProperty("x-owner-session", token)
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.doOutput = true
+            conn.outputStream.use {
+                it.write(JSONObject()
+                    .put("incoming", incoming)
+                    .put("fallback", prefs.getString("auto_reply_text", "") ?: "")
+                    .toString().toByteArray())
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = if (stream == null) ""
+                else BufferedReader(InputStreamReader(stream)).readText()
+            JSONObject(text).optString("reply").trim()
+        } catch (e: Exception) { "" }
     }
 
     /* Notification ke reply action se seedha jawab (app khole bina). */
