@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="bridge_desc">Ghost2 phone bridge. Owner permission se hi chalta hai. Password, OTP aur paisa wala kaam band hai.</string>
+    <string name="bridge_desc">Ghost2 phone bridge. Works only with owner permission. Password, OTP and money actions stay blocked.</string>
 </resources>
