@@ -11,8 +11,8 @@ android {
         applicationId 'com.ghost2.control'
         minSdk 24
         targetSdk 34
-        versionCode 37
-        versionName '1.0.37'
+        versionCode 38
+        versionName '1.0.38'
     }
     // Stable signing (2026-12-31): Google login needs the same
     // signing key every build. Keystore comes from env, never
@@ -52,4 +52,8 @@ dependencies {
     implementation 'androidx.credentials:credentials:1.3.0'
     implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'
     implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+    // Chota chrome ab owner ke asli Chrome (Custom Tabs) se chalta
+    // hai — isse web ko shaq nahi hota ki app/AI use kar raha hai,
+    // aur login/session already rehta hai (2026-12-31).
+    implementation 'androidx.browser:browser:1.8.0'
 }
