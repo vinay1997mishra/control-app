@@ -1,14 +1,22 @@
 package com.ghost2.control
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.Path
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.telecom.TelecomManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONObject
@@ -123,6 +131,8 @@ class BridgeService : AccessibilityService() {
             // Accessibility kaam main thread par
             handler.post {
                 val (ok, detail) = execute(action, params)
+                // Jo jo kiya wo owner ko push bhi jaye (2026-12-31)
+                notifyOwner(action, detail)
                 thread {
                     try {
                         api("/api/ghost2/phone/result", JSONObject()
@@ -256,6 +266,61 @@ class BridgeService : AccessibilityService() {
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ghost2")
                 true to "spoken"
             }
+            // Chota chrome page: app ke andar hi chhota browser (2026-12-31)
+            "open_webview" -> {
+                val raw = params.optString("url").trim()
+                val uri = try { Uri.parse(raw) } catch (e: Exception) { null }
+                if (uri == null || (uri.scheme != "http" && uri.scheme != "https")
+                    || uri.host.isNullOrEmpty()) {
+                    return false to "invalid url"
+                }
+                val host = uri.host?.lowercase() ?: ""
+                if (Regex("(pay|bank|wallet|upi|password|finance|loan|credit|debit)")
+                        .containsMatchIn(host)) {
+                    return false to "this page is blocked (money/password)"
+                }
+                val i = Intent(this, WebViewActivity::class.java)
+                    .putExtra("url", raw)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try {
+                    startActivity(i)
+                    true to "small chrome opened: $raw"
+                } catch (e: Exception) { false to "webview failed" }
+            }
+            // Owner ke apne Chrome me: wahan login pehle se hai, dobara
+            // login ki zarurat nahi (2026-12-31).
+            "open_in_owner_browser" -> {
+                val raw = params.optString("url").trim()
+                val uri = try { Uri.parse(raw) } catch (e: Exception) { null }
+                if (uri == null || (uri.scheme != "http" && uri.scheme != "https")
+                    || uri.host.isNullOrEmpty()) {
+                    return false to "invalid url"
+                }
+                val host = uri.host?.lowercase() ?: ""
+                if (Regex("(pay|bank|wallet|upi|password|finance|loan|credit|debit)")
+                        .containsMatchIn(host)) {
+                    return false to "this page is blocked (money/password)"
+                }
+                val base = Intent(Intent.ACTION_VIEW, uri)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val chrome = Intent(base).setPackage("com.android.chrome")
+                try {
+                    try {
+                        startActivity(chrome)
+                        return true to "owner chrome opened: $raw"
+                    } catch (e: Exception) { /* chrome nahi, koi browser */ }
+                    startActivity(base)
+                    true to "browser opened: $raw"
+                } catch (e: Exception) { false to "no browser found" }
+            }
+            // Call: apne aap uthaana / mana karna / kaatna (2026-12-31)
+            "pickup_call" -> answerCall()
+            "decline_call" -> clickCallButton(
+                listOf("Decline", "Decline call", "Reject", "Reject call",
+                    "Mana karo", "अस्वीकार"))
+            "hang_up_call" -> clickCallButton(
+                listOf("End call", "Hang up", "Disconnect", "End",
+                    "काटो", "कॉल समाप्त"))
             else -> false to "unknown action"
         }
     }
@@ -326,5 +391,72 @@ class BridgeService : AccessibilityService() {
             n = n.parent
         }
         return false to "tap target not found"
+    }
+
+    /* Call uthaana: pehle Telecom se (permission ho to), warna
+       screen par Answer/Accept dhoond kar tap (2026-12-31). */
+    private fun answerCall(): Pair<Boolean, String> {
+        if (Build.VERSION.SDK_INT >= 26 &&
+            checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS)
+                == PackageManager.PERMISSION_GRANTED) {
+            try {
+                val tm = getSystemService(TelecomManager::class.java)
+                if (tm != null) {
+                    tm.acceptRingingCall()
+                    return true to "call picked up"
+                }
+            } catch (e: Exception) { /* neeche accessibility se try */ }
+        }
+        return clickCallButton(
+            listOf("Answer", "Accept", "Answer call", "Pick up",
+                "Swipe up to answer", "उठाओ", "जवाब"))
+    }
+
+    private fun clickCallButton(labels: List<String>): Pair<Boolean, String> {
+        val root = rootInActiveWindow ?: return false to "call screen not found"
+        for (l in labels) {
+            findAny(root, l)?.let { return clickNode(it) }
+        }
+        return false to "call button not found"
+    }
+
+    private fun findAny(node: AccessibilityNodeInfo?, label: String): AccessibilityNodeInfo? {
+        if (node == null) return null
+        val t = node.text?.toString() ?: ""
+        val d = node.contentDescription?.toString() ?: ""
+        if (t.contains(label, ignoreCase = true)
+            || d.contains(label, ignoreCase = true)) return node
+        for (i in 0 until node.childCount) {
+            findAny(node.getChild(i), label)?.let { return it }
+        }
+        return null
+    }
+
+    /* Push: jo jo kiya wo owner ko notification me (2026-12-31). */
+    private fun notifyOwner(action: String, detail: String) {
+        try {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(NotificationChannel(
+                    "ghost2_actions", "Ghost2 Actions",
+                    NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val open = PendingIntent.getActivity(
+                this, 7, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val builder = if (Build.VERSION.SDK_INT >= 26)
+                Notification.Builder(this, "ghost2_actions")
+            else Notification.Builder(this)
+            val safe = detail.replace(Regex("\\b\\d{6,}\\b"), "[number hidden]")
+            nm.notify(
+                (System.currentTimeMillis() % 100000).toInt() + 200,
+                builder
+                    .setContentTitle("Ghost2: " + action)
+                    .setContentText(safe.take(140))
+                    .setSmallIcon(android.R.drawable.ic_menu_info_details)
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build())
+        } catch (e: Exception) { /* notification gaya to bhi kaam ho gaya */ }
     }
 }
