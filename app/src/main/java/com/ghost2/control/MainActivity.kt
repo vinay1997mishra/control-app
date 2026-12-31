@@ -152,7 +152,8 @@ class MainActivity : Activity() {
         val items = arrayOf(
             "Chat", "Switch app (" + current.label + ")",
             "Command", "Ban / Unban", "Report", "Learned",
-            "Phone", "Password", "Owner Panel",
+            "Phone", "Permission (once)", "Notifications",
+            "Password", "Owner Panel",
             "Logout (" + current.label + ")")
         android.app.AlertDialog.Builder(this)
             .setTitle("Menu")
@@ -165,8 +166,10 @@ class MainActivity : Activity() {
                     4 -> showReport()
                     5 -> showActivity()
                     6 -> showPhone()
-                    7 -> showPassword()
-                    8 -> showPanel()
+                    7 -> showConsent()
+                    8 -> showNotifications()
+                    9 -> showPassword()
+                    10 -> showPanel()
                     else -> {
                         stopVoiceService()
                         saveToken("")
@@ -951,6 +954,11 @@ class MainActivity : Activity() {
                     "Mic permission not given — turn voice ON and allow it"
             }
         }
+        if (requestCode == 81) {
+            // Auto pickup ke liye call permission — phir permission
+            // screen dobara dikhao (2026-12-31).
+            showConsent()
+        }
     }
 
     override fun onDestroy() {
@@ -1020,6 +1028,52 @@ class MainActivity : Activity() {
                 out.text = err ?: "Command sent — result in status below"
             }
         })
+        // Chota chrome page ya owner ke Chrome me page kholna
+        // (2026-12-31): login ki zarurat nahi, owner ka session.
+        val urlIn = input("URL (like https://example.com)")
+        body.addView(urlIn)
+        body.addView(actionButton("Open in small chrome (webview)") {
+            api("POST", "/api/ghost2/phone/command", JSONObject()
+                .put("action", "open_webview")
+                .put("params", JSONObject()
+                    .put("url", urlIn.text.toString().trim()))) { _, err ->
+                out.text = err ?: "Sent — small chrome should open"
+            }
+        })
+        body.addView(actionButton("Open in owner Chrome (no login)") {
+            api("POST", "/api/ghost2/phone/command", JSONObject()
+                .put("action", "open_in_owner_browser")
+                .put("params", JSONObject()
+                    .put("url", urlIn.text.toString().trim()))) { _, err ->
+                out.text = err ?: "Sent — Chrome should open with your login"
+            }
+        })
+        body.addView(label("Call"))
+        val callRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        callRow.addView(actionButton("Pick up") {
+            api("POST", "/api/ghost2/phone/command", JSONObject()
+                .put("action", "pickup_call")
+                .put("params", JSONObject())) { _, err ->
+                out.text = err ?: "Sent — call should be picked up"
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        callRow.addView(actionButton("Decline") {
+            api("POST", "/api/ghost2/phone/command", JSONObject()
+                .put("action", "decline_call")
+                .put("params", JSONObject())) { _, err ->
+                out.text = err ?: "Sent — call should be declined"
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        callRow.addView(actionButton("Hang up") {
+            api("POST", "/api/ghost2/phone/command", JSONObject()
+                .put("action", "hang_up_call")
+                .put("params", JSONObject())) { _, err ->
+                out.text = err ?: "Sent — call should end"
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        body.addView(callRow)
         body.addView(label("Reply draft (will not go without approval)"))
         val draft = input("Write the reply or speak it")
         voiceDraftInput = draft
@@ -1107,6 +1161,146 @@ class MainActivity : Activity() {
     }
 
 
+
+    /* Ek-baar permission (2026-12-31): owner ek baar haan bole to
+       scope yaad rehta hai — baar baar permission nahi maangti.
+       Auto reply ke liye notification access bhi ek baar dena hai. */
+    private val consentScopes = listOf(
+        "auto_reply" to "Auto reply (message ka jawab khud)",
+        "auto_pickup" to "Auto pick up calls",
+        "auto_voice" to "Talk in voice",
+        "owner_chrome" to "Owner Chrome work (no login)",
+        "open_any_app" to "Open any app / small chrome",
+        "notify" to "Tell me everything (push)",
+    )
+
+    private fun showConsent() {
+        val body = screenBody()
+        val prefs = getSharedPreferences("ghost2", MODE_PRIVATE)
+        body.addView(label("Permission once — " + current.label))
+        body.addView(label(
+            "Give once, Ghost2 will not ask again. Money/password/" +
+                "OTP stay blocked always.", 13f))
+        body.addView(label("Auto reply text (goes to WhatsApp/messages)"))
+        val arText = input("Auto reply text")
+        arText.setText(prefs.getString("auto_reply_text", "") ?: "")
+        body.addView(arText)
+        body.addView(actionButton("Save auto reply + turn ON once") {
+            prefs.edit()
+                .putString("auto_reply_text", arText.text.toString().trim())
+                .apply()
+            api("POST", "/api/ghost2/consent/grant",
+                JSONObject().put("scope", "auto_reply")) { _, err ->
+                if (err == null) {
+                    getSharedPreferences("ghost2", MODE_PRIVATE).edit()
+                        .putBoolean("auto_reply_granted", true).apply()
+                    statusText.text =
+                        "Auto reply ON — now give notification access"
+                    showConsent()
+                } else statusText.text = "Failed: $err"
+            }
+        })
+        body.addView(actionButton(
+            "Open notification access (needed for auto reply)") {
+            try {
+                startActivity(Intent(
+                    Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (e: Exception) {
+                statusText.text = "Could not open settings"
+            }
+        })
+        val out = label("", 14f)
+        body.addView(out)
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        body.addView(listBox)
+        api("GET", "/api/ghost2/consent", null) { json, err ->
+            if (err != null) {
+                out.text = "Permission list did not load: $err"
+                return@api
+            }
+            val granted = mutableSetOf<String>()
+            val arr = json?.optJSONArray("granted")
+            for (i in 0 until (arr?.length() ?: 0)) {
+                granted.add(arr!!.getJSONObject(i).optString("scope"))
+            }
+            listBox.addView(label(
+                if (granted.isEmpty()) "No permission yet."
+                else "On: " + granted.joinToString(", "), 14f))
+            for ((scope, titleTxt) in consentScopes) {
+                val on = granted.contains(scope)
+                listBox.addView(actionButton(
+                    (if (on) "[ON] " else "[OFF] ") + titleTxt +
+                        "  (" + scope + ")") {
+                    if (on) {
+                        api("POST", "/api/ghost2/consent/revoke",
+                            JSONObject().put("scope", scope)) { _, e2 ->
+                            if (e2 == null) {
+                                if (scope == "auto_reply") {
+                                    getSharedPreferences("ghost2",
+                                        MODE_PRIVATE).edit()
+                                        .putBoolean(
+                                            "auto_reply_granted", false).apply()
+                                }
+                                showConsent()
+                            } else out.text = "Failed: $e2"
+                        }
+                    } else {
+                        if (scope == "auto_pickup" &&
+                            Build.VERSION.SDK_INT >= 26 &&
+                            checkSelfPermission(
+                                Manifest.permission.ANSWER_PHONE_CALLS)
+                                != PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(arrayOf(
+                                Manifest.permission.ANSWER_PHONE_CALLS), 81)
+                        }
+                        api("POST", "/api/ghost2/consent/grant",
+                            JSONObject().put("scope", scope)) { _, e2 ->
+                            if (e2 == null) {
+                                if (scope == "auto_reply") {
+                                    getSharedPreferences("ghost2",
+                                        MODE_PRIVATE).edit()
+                                        .putBoolean(
+                                            "auto_reply_granted", true).apply()
+                                }
+                                showConsent()
+                            } else out.text = "Failed: $e2"
+                        }
+                    }
+                })
+            }
+        }
+    }
+
+    /* Jo jo kiya wo owner ko batana (push feed) (2026-12-31). */
+    private fun showNotifications() {
+        val body = screenBody()
+        body.addView(label("What Ghost2 did — " + current.label))
+        body.addView(actionButton("Refresh") { showNotifications() })
+        val out = label("Loading...", 14f)
+        body.addView(out)
+        api("GET", "/api/ghost2/phone/notifications?limit=50", null) {
+            json, err ->
+            if (err != null) { out.text = "Did not load: $err"; return@api }
+            val arr = json?.optJSONArray("notifications")
+            if (arr == null || arr.length() == 0) {
+                out.text = "Nothing yet."
+                return@api
+            }
+            val sb = StringBuilder()
+            for (i in 0 until arr.length()) {
+                val n = arr.getJSONObject(i)
+                sb.append("● ").append(n.optString("action"))
+                    .append(": ").append(n.optString("status"))
+                val r = n.optString("result")
+                if (r.isNotEmpty()) sb.append(" — ").append(r.take(200))
+                sb.append("\n").append(fmtTime(n.optLong("at")))
+                    .append("\n\n")
+            }
+            out.text = sb.toString()
+        }
+    }
 
     /* Owner Panel app ke andar (2026-12-31): Treasury + Manage,
        teeno app alag — upar se app badlo, wahi app ka panel. */
