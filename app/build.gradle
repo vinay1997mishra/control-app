@@ -11,8 +11,8 @@ android {
         applicationId 'com.ghost2.control'
         minSdk 24
         targetSdk 34
-        versionCode (System.getenv('VERSION_CODE') ?: '1').toInteger()
-        versionName System.getenv('VERSION_NAME') ?: '1.0'
+        versionCode 36
+        versionName '1.0.36'
     }
     // Stable signing (2026-12-31): Google login needs the same
     // signing key every build. Keystore comes from env, never
