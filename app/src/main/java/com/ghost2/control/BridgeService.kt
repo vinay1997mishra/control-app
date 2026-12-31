@@ -137,39 +137,39 @@ class BridgeService : AccessibilityService() {
         blockedPackages.contains(pkg) || blockedPackage.containsMatchIn(pkg)
 
     private fun execute(action: String, params: JSONObject): Pair<Boolean, String> {
-        if (!bridgeOn()) return false to "bridge off hai"
+        if (!bridgeOn()) return false to "bridge is off"
         val root = rootInActiveWindow
         val pkg = root?.packageName?.toString() ?: currentPackage
         // Paisa/bank/password app ke andar sirf back/home chalega
         if (isBlocked(pkg) && action != "back" && action != "home") {
-            return false to "ye app band hai (paisa/password)"
+            return false to "this app is blocked (money/password)"
         }
         return when (action) {
             "open_app" -> {
                 val target = params.optString("package")
-                if (isBlocked(target)) return false to "ye app band hai (paisa/password)"
+                if (isBlocked(target)) return false to "this app is blocked (money/password)"
                 val intent = packageManager.getLaunchIntentForPackage(target)
-                    ?: return false to "app nahi mila: $target"
+                    ?: return false to "app not found: $target"
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(intent)
-                true to "khola: $target"
+                true to "opened: $target"
             }
             "read_screen" -> {
-                if (root == null) return false to "screen nahi mili"
+                if (root == null) return false to "screen not found"
                 val sb = StringBuilder()
                 collectText(root, sb)
                 true to sb.toString().take(3000)
             }
             "tap_text" -> {
                 val text = params.optString("text")
-                if (sensitive.containsMatchIn(text)) return false to "sensitive band"
+                if (sensitive.containsMatchIn(text)) return false to "sensitive blocked"
                 val node = findByText(root, text)
-                    ?: return false to "nahi mila: $text"
+                    ?: return false to "not found: $text"
                 clickNode(node)
             }
             "scroll" -> {
                 val node = findScrollable(root)
-                    ?: return false to "scroll wala hissa nahi mila"
+                    ?: return false to "scrollable part not found"
                 val done = node.performAction(
                     AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                 done to if (done) "scroll hua" else "scroll nahi hua"
@@ -178,10 +178,10 @@ class BridgeService : AccessibilityService() {
             "home" -> performGlobalAction(GLOBAL_ACTION_HOME) to "home"
             "type_text" -> {
                 val text = params.optString("text")
-                if (sensitive.containsMatchIn(text)) return false to "sensitive band"
+                if (sensitive.containsMatchIn(text)) return false to "sensitive blocked"
                 val field = findEditable(root)
-                    ?: return false to "likhne wali jagah nahi mili"
-                if (field.isPassword) return false to "password field band"
+                    ?: return false to "text field not found"
+                if (field.isPassword) return false to "password field blocked"
                 val args = Bundle()
                 args.putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -191,7 +191,7 @@ class BridgeService : AccessibilityService() {
             }
             "tap_send" -> {
                 val node = findSend(root)
-                    ?: return false to "send button nahi mila"
+                    ?: return false to "send button not found"
                 clickNode(node)
             }
             "list_apps" -> {
@@ -232,7 +232,7 @@ class BridgeService : AccessibilityService() {
                 val text = params.optString("text")
                 tts?.language = Locale("hi", "IN")
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ghost2")
-                true to "bola gaya"
+                true to "spoken"
             }
             else -> false to "unknown action"
         }
@@ -303,6 +303,6 @@ class BridgeService : AccessibilityService() {
             }
             n = n.parent
         }
-        return false to "tap wali jagah nahi mili"
+        return false to "tap target not found"
     }
 }

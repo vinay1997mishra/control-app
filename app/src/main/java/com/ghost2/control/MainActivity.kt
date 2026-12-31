@@ -26,6 +26,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
+import android.os.CancellationSignal
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.GetCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import java.util.concurrent.Executors
 
 /* Ghost2 Control: sirf owner ke liye alag app. Command dena,
    ID ban/unban, ban report + proof, kya seekha / kya kiya.
@@ -44,6 +53,7 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private lateinit var statusText: TextView
+    private lateinit var menuButton: Button
 
     private fun token(): String =
         getSharedPreferences("ghost2", MODE_PRIVATE)
@@ -61,54 +71,42 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#14101F"))
             setPadding(36, 36, 36, 36)
         }
+        // Top-left 3-line menu (2026-12-31): app switch lives
+        // inside, after login. Login screen stays clean.
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        menuButton = Button(this).apply {
+            text = "\u2630"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.TRANSPARENT)
+            visibility = View.GONE
+            setOnClickListener { showAppMenu() }
+        }
+        titleRow.addView(menuButton)
         val title = TextView(this).apply {
             text = "Ghost2 Control"
             textSize = 24f
             setTextColor(Color.WHITE)
         }
-        root.addView(title)
+        titleRow.addView(title)
+        root.addView(titleRow)
         statusText = TextView(this).apply {
             setTextColor(Color.parseColor("#FFD54F"))
             textSize = 14f
             setPadding(0, 8, 0, 8)
         }
         root.addView(statusText)
-        // Andar se app badalne ka option (2026-12-31): upar teeno
-        // app ke button hamesha dikhenge, jo chuna hai wo alag rang.
-        root.addView(label("App badlo:", 13f))
-        val appRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val appButtons = mutableListOf<Button>()
-        for (app in apps) {
-            val b = Button(this).apply {
-                text = app.label
-                setOnClickListener {
-                    current = app
-                    getSharedPreferences("ghost2", MODE_PRIVATE).edit()
-                        .putString("current_app", app.id).apply()
-                    for ((i, btn) in appButtons.withIndex()) {
-                        btn.setBackgroundColor(
-                            if (apps[i].id == current.id)
-                                Color.parseColor("#7B1FA2")
-                            else Color.parseColor("#333333"))
-                        btn.setTextColor(Color.WHITE)
-                    }
-                    if (continuousVoice) startVoiceService()
-                    showHome()
-                }
-            }
-            b.setBackgroundColor(
-                if (app.id == current.id) Color.parseColor("#7B1FA2")
-                else Color.parseColor("#333333"))
-            b.setTextColor(Color.WHITE)
-            appButtons.add(b)
-            appRow.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        root.addView(appRow)
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this)
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+        val savedApp = getSharedPreferences("ghost2", MODE_PRIVATE)
+            .getString("current_app", "tinni")
+        current = apps.firstOrNull { it.id == savedApp } ?: apps[1]
         continuousVoice = getSharedPreferences("ghost2", MODE_PRIVATE)
             .getBoolean("voice_on", false)
         val filter = IntentFilter(VoiceService.ACTION_EVENT)
@@ -143,20 +141,155 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
+
+    /* 3-line menu: switch app inside, no re-login (2026-12-31). */
+    private fun showAppMenu() {
+        val names = apps.map {
+            (if (it.id == current.id) "\u2713 " else "") + it.label
+        }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Switch app")
+            .setItems(names) { _, which ->
+                current = apps[which]
+                getSharedPreferences("ghost2", MODE_PRIVATE).edit()
+                    .putString("current_app", current.id).apply()
+                if (continuousVoice) startVoiceService()
+                showHome()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    /* Google login (2026-12-31): pick Google account, backend
+       accepts only the owner email. One login, all three apps. */
+    private fun googleLogin() {
+        statusText.text = "Google login opening..."
+        thread {
+            var webClientId = ""
+            try {
+                val conn = URL(apps[2].base +
+                    "/api/auth/config").openConnection()
+                    as HttpURLConnection
+                conn.setRequestProperty("X-App-Id", "native")
+                conn.connectTimeout = 15000
+                conn.readTimeout = 20000
+                val text = BufferedReader(
+                    InputStreamReader(conn.inputStream)).readText()
+                webClientId = JSONObject(text)
+                    .optString("google_web_client_id")
+            } catch (e: Exception) { }
+            runOnUiThread {
+                if (webClientId.isEmpty()) {
+                    statusText.text =
+                        "Google login failed: server config missing"
+                    return@runOnUiThread
+                }
+                val option = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(webClientId)
+                    .build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(option)
+                    .build()
+                val manager = CredentialManager.create(this)
+                manager.getCredentialAsync(this, request,
+                    CancellationSignal(), Executors.newSingleThreadExecutor(),
+                    object : androidx.credentials.CredentialManagerCallback<
+                        GetCredentialResponse, GetCredentialException> {
+                        override fun onResult(
+                            result: GetCredentialResponse) {
+                            val cred = result.credential
+                            if (cred is CustomCredential && cred.type ==
+                                GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                                val idToken = GoogleIdTokenCredential
+                                    .createFrom(cred.data).idToken
+                                googleLoginAll(idToken) { doneApps, err ->
+                                    if (doneApps.isEmpty()) {
+                                        statusText.text =
+                                            "Google login failed: " +
+                                                (err ?: "unknown")
+                                    } else {
+                                        statusText.text = "Logged in: " +
+                                            doneApps.joinToString(", ")
+                                        showHome()
+                                    }
+                                }
+                            } else {
+                                statusText.text =
+                                    "Google login failed: wrong credential"
+                            }
+                        }
+                        override fun onError(e: GetCredentialException) {
+                            runOnUiThread {
+                                statusText.text = "Google login failed: " +
+                                    (e.message ?: e.type)
+                            }
+                        }
+                    })
+            }
+        }
+    }
+
+    private fun googleLoginAll(idToken: String,
+        done: (List<String>, String?) -> Unit) {
+        thread {
+            val doneApps = mutableListOf<String>()
+            var lastErr: String? = null
+            for (app in apps) {
+                try {
+                    val conn = URL(app.base +
+                        "/api/ghost2/command/google-login")
+                        .openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 20000
+                    conn.setRequestProperty("X-App-Id", app.id)
+                    conn.setRequestProperty("Content-Type",
+                        "application/json")
+                    conn.doOutput = true
+                    val body = JSONObject()
+                        .put("id_token", idToken).toString()
+                    conn.outputStream.use { it.write(body.toByteArray()) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream
+                        else conn.errorStream
+                    val text = BufferedReader(
+                        InputStreamReader(stream)).readText()
+                    val json = try { JSONObject(text) }
+                        catch (e: Exception) { JSONObject() }
+                    val tok = json.optString("token")
+                    if (code in 200..299 && tok.isNotEmpty()) {
+                        getSharedPreferences("ghost2", MODE_PRIVATE)
+                            .edit().putString("token_" + app.id, tok)
+                            .apply()
+                        doneApps.add(app.label)
+                    } else {
+                        lastErr = json.optString("error", "HTTP $code")
+                    }
+                } catch (e: Exception) {
+                    lastErr = e.message ?: "network error"
+                }
+            }
+            runOnUiThread { done(doneApps, lastErr) }
+        }
+    }
+
     private fun showHome() {
         content.removeAllViews()
+        menuButton.visibility =
+            if (token().isEmpty()) View.GONE else View.VISIBLE
         if (token().isEmpty()) {
-            statusText.text = current.label + " — login karo (owner email + password)"
+            statusText.text = current.label + " — login (owner email + password)"
             val email = input("Owner email")
             // Owner login email pehle se bhara milega (2026-12-31:
             // login nahi ho raha tha, email yaad nahi rehta).
             email.setText("mishrajii7991@gmail.com")
             val pass = input("Owner password", password = true)
-            content.addView(label("Login — ek baar, teeno app ke liye"))
+            content.addView(label("Login once for all three apps"))
             content.addView(email)
             content.addView(pass)
             val showPass = CheckBox(this).apply {
-                text = "Password dikhao"
+                text = "Show password"
                 setTextColor(Color.WHITE)
                 setOnCheckedChangeListener { _, checked ->
                     pass.inputType = if (checked)
@@ -169,7 +302,7 @@ class MainActivity : Activity() {
             }
             content.addView(showPass)
             content.addView(actionButton("Login") {
-                statusText.text = "Login ho raha hai..."
+                statusText.text = "Logging in..."
                 // Ek login, andar teeno app alag-alag login ho jayenge
                 // (2026-12-31: baar baar login na karna pade).
                 loginAll(email.text.toString().trim().lowercase(),
@@ -177,23 +310,79 @@ class MainActivity : Activity() {
                     if (doneApps.isEmpty()) {
                         statusText.text = when (err) {
                             "unauthorized" ->
-                                "Login nahi hua: email ya password galat hai"
+                                "Login failed: email or password is wrong"
                             "owner_auth_not_configured" ->
-                                "Login nahi hua: server par login band hai"
-                            else -> "Login nahi hua: $err"
+                                "Login failed: login is off on the server"
+                            else -> "Login failed: $err"
                         }
                     } else {
-                        statusText.text = "Login ho gaya: " +
+                        statusText.text = Logged in: " +
                             doneApps.joinToString(", ")
                         showHome()
                     }
                 }
             })
+            content.addView(actionButton("Login with Google") {
+                googleLogin()
+            })
+            // Password reset on the login screen too (2026-12-31):
+            // old password first, then set the new one everywhere.
+            val resetBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+            }
+            val oldPw = input("Old password", password = true)
+            val newPw = input("New password", password = true)
+            val confirmPw = input("New password again", password = true)
+            resetBox.addView(label("Reset password"))
+            resetBox.addView(oldPw)
+            resetBox.addView(newPw)
+            resetBox.addView(confirmPw)
+            resetBox.addView(actionButton("Reset password") {
+                if (newPw.text.toString().trim().length < 6) {
+                    statusText.text =
+                        "New password must be at least 6 characters"
+                    return@actionButton
+                }
+                if (newPw.text.toString().trim() !=
+                    confirmPw.text.toString().trim()) {
+                    statusText.text = "Both new passwords do not match"
+                    return@actionButton
+                }
+                statusText.text = "Resetting password..."
+                val mail = email.text.toString().trim().lowercase()
+                loginAll(mail, oldPw.text.toString().trim()) {
+                    doneApps, err ->
+                    if (doneApps.isEmpty()) {
+                        statusText.text =
+                            "Reset failed: old password is wrong"
+                    } else {
+                        changePasswordAll(mail,
+                            oldPw.text.toString().trim(),
+                            newPw.text.toString().trim()) { done2, err2 ->
+                            if (done2.isEmpty()) {
+                                statusText.text =
+                                    "Reset failed: " + (err2 ?: "unknown")
+                            } else {
+                                statusText.text = "Password reset done: " +
+                                    done2.joinToString(", ")
+                                showHome()
+                            }
+                        }
+                    }
+                }
+            })
+            content.addView(actionButton("Forgot password? Reset") {
+                resetBox.visibility =
+                    if (resetBox.visibility == View.VISIBLE)
+                        View.GONE else View.VISIBLE
+            })
+            content.addView(resetBox)
             return
         }
-        statusText.text = current.label + " — login hai"
+        statusText.text = current.label + " — logged in"
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val names = listOf("Chat", "Command", "Ban", "Report", "Seekha", "Phone", "Password", "Panel")
+        val names = listOf("Chat", "Command", "Ban", "Report", "Learned", "Phone", "Password", "Panel")
         for ((i, name) in names.withIndex()) {
             val b = Button(this).apply {
                 text = name
@@ -257,7 +446,7 @@ class MainActivity : Activity() {
 
     private fun showChat() {
         val body = screenBody()
-        body.addView(label("Ghost2 se baat — " + current.label))
+        body.addView(label(Chat with Ghost2 — " + current.label))
         val messagesBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -278,20 +467,20 @@ class MainActivity : Activity() {
         chatAddBubble = { who, text -> addBubble(who, text) }
         api("GET", "/api/ghost2/chat/history?limit=50", null) { json, err ->
             if (err != null) {
-                addBubble("ghost", "Purani chat nahi aayi: $err")
+                addBubble("ghost", "Old chat did not load: $err")
                 return@api
             }
             val msgs = json!!.optJSONArray("messages")
             if (msgs == null || msgs.length() == 0) {
                 addBubble("ghost",
-                    "Mr. Wrong, mai Ghost hu. Bolo, kya baat hai?")
+                    "Mr. Wrong, I am Ghost. Tell me, what is it?")
             }
             for (i in 0 until (msgs?.length() ?: 0)) {
                 val m = msgs!!.getJSONObject(i)
                 addBubble(m.optString("role"), m.optString("text"))
             }
         }
-        val msg = input("Ghost2 ko likho")
+        val msg = input("Write to Ghost2")
         chatInput = msg
         body.addView(msg)
         fun sendText(raw: String) {
@@ -300,43 +489,43 @@ class MainActivity : Activity() {
             chatBusy = true
             addBubble("owner", text)
             msg.setText("")
-            statusText.text = "Ghost soch rahi hai..."
+            statusText.text = "Ghost is thinking..."
             api("POST", "/api/ghost2/chat",
                 JSONObject().put("text", text)) { json, err ->
                 chatBusy = false
                 if (err != null) {
-                    addBubble("ghost", "Jawab nahi aaya: $err")
+                    addBubble("ghost", "No reply came: $err")
                     statusText.text = if (continuousVoice)
-                        "Voice ON — sun rahi hu, bolo"
-                    else current.label + " — login hai"
+                        "Voice ON — listening, speak"
+                    else current.label + " — logged in"
                 } else {
                     val reply = json!!.optString("reply")
                     addBubble("ghost", reply)
                     // Har jawab voice me aayega, automatic.
                     if (continuousVoice) {
-                        statusText.text = "Ghost bol rahi hai..."
+                        statusText.text = "Ghost is speaking..."
                         speakViaService(reply)
                     } else {
-                        statusText.text = current.label + " — login hai"
+                        statusText.text = current.label + " — logged in"
                         speakHindi(reply)
                     }
                 }
             }
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(actionButton("Bhejo") {
+        row.addView(actionButton("Send") {
             sendText(msg.text.toString())
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val voiceButton = actionButton("") {}
         fun refreshVoice() {
             voiceButton.text = if (continuousVoice)
-                "Voice band karo" else "Voice ON karo (ek baar)"
+                "Turn voice OFF" else "Turn voice ON (once)"
         }
         refreshVoiceButton = { refreshVoice() }
         voiceButton.setOnClickListener {
             if (continuousVoice) {
                 stopVoiceService()
-                statusText.text = current.label + " — login hai"
+                statusText.text = current.label + " — logged in"
             } else {
                 continuousVoice = true
                 refreshVoice()
@@ -351,11 +540,11 @@ class MainActivity : Activity() {
                 }
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
-                    statusText.text = "Mic ki permission do, phir voice chalegi"
+                    statusText.text = "Give mic permission, then voice will work"
                     requestPermissions(
                         arrayOf(Manifest.permission.RECORD_AUDIO), 79)
                 } else {
-                    statusText.text = "Voice ON — sun rahi hu, bolo"
+                    statusText.text = "Voice ON — listening, speak"
                     startVoiceService()
                 }
             }
@@ -364,27 +553,27 @@ class MainActivity : Activity() {
         row.addView(voiceButton, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(row)
         body.addView(label(
-            "Voice ek baar ON karo — phir har baar button nahi. " +
-                "Dusra app khula ho tab bhi background me chalegi. " +
-                "Ghost khud sunegi, har jawab Hindi voice me bolegi, " +
-                "phir khud sunne lagegi. Automatic band nahi hogi — " +
-                "band tum karoge tabhi band hogi.", 12f))
+            Turn voice ON once — no button every time. " +
+                It keeps running in the background with another app open. " +
+                Ghost listens by herself, speaks every reply in Hindi voice, " +
+                then starts listening again. It will not stop by itself — " +
+                "it stops only when you turn it off.", 12f))
         // Har jawab voice me aayega, isliye OFF wala toggle nahi hai.
-        body.addView(label("Har jawab voice me aayega.", 12f))
+        body.addView(label("Every reply comes in voice.", 12f))
         body.addView(label(
-            "Ghost ke jawab par touch karo to phir sunegi (Hindi awaaz).", 12f))
+            "Touch a Ghost reply to hear it again (Hindi voice).", 12f))
     }
 
     private fun showCommand() {
         val body = screenBody()
-        body.addView(label("Ghost2 ko command do — " + current.label))
+        body.addView(label(Give Ghost2 a command — " + current.label))
         body.addView(label(
-            "Turant chalta hai: ban <ID>, unban <ID>, seekha: <baat>. " +
-                "Baaki command record ho jata hai.", 13f))
-        val cmd = input("Command likho")
+            Runs at once: ban <ID>, unban <ID>, seekha: <lesson>. " +
+                "Other commands are recorded.", 13f))
+        val cmd = input("Write a command")
         val out = label("", 15f)
         body.addView(cmd)
-        body.addView(actionButton("Command bhejo") {
+        body.addView(actionButton("Send command") {
             api("POST", "/api/ghost2/command/command",
                 JSONObject().put("text", cmd.text.toString())) { json, err ->
                 out.text = err ?: json!!.optString("reply")
@@ -397,7 +586,7 @@ class MainActivity : Activity() {
                 statusText.text = current.label +
                     " | active ban: " + json.optInt("active_bans") +
                     " | command: " + json.optInt("commands_done") +
-                    " | seekha: " + json.optInt("lessons_learned") +
+                     | learned: " + json.optInt("lessons_learned") +
                     " | app problem: " + json.optInt("app_problems")
             }
         }
@@ -407,28 +596,28 @@ class MainActivity : Activity() {
         val body = screenBody()
         body.addView(label("ID Ban / Unban — " + current.label))
         val id = input("User ID")
-        val reason = input("Wajah (ban ke liye)")
+        val reason = input("Reason (for ban)")
         val out = label("", 15f)
         body.addView(id)
         body.addView(reason)
-        body.addView(actionButton("ID Ban karo (permanent)") {
+        body.addView(actionButton("Ban ID (permanent)") {
             api("POST", "/api/ghost2/command/ban", JSONObject()
                 .put("user_id", id.text.toString().trim())
                 .put("reason", reason.text.toString().trim())) { json, err ->
                 out.text = when {
-                    err != null -> "Ban nahi laga: $err"
+                    err != null -> "Ban failed: $err"
                     json!!.optString("full_ban_error").isNotEmpty() ->
-                        "Chat/voice ban lag gaya. Poori ID ban gateway se nahi lagi: " +
+                        Chat/voice ban done. Full ID ban did not apply: " +
                             json.optString("full_ban_error")
-                    else -> "ID " + json.optString("user_id") + " ban ho gayi (permanent)."
+                    else -> "ID " + json.optString("user_id") + " is banned (permanent)."
                 }
             }
         })
-        body.addView(actionButton("ID Unban karo") {
+        body.addView(actionButton("Unban ID") {
             api("POST", "/api/ghost2/command/unban", JSONObject()
                 .put("user_id", id.text.toString().trim())) { json, err ->
-                out.text = if (err != null) "Unban nahi hua: $err"
-                else "ID " + json!!.optString("user_id") + " ka ban hata diya."
+                out.text = if (err != null) "Unban failed: $err"
+                else "ID " + json!!.optString("user_id") + " ban removed."
             }
         })
         body.addView(out)
@@ -441,37 +630,37 @@ class MainActivity : Activity() {
     private fun showReport() {
         val body = screenBody()
         body.addView(label("Ban Report + Proof — " + current.label))
-        val out = label("Load ho raha hai...", 14f)
+        val out = label("Loading...", 14f)
         body.addView(out)
         api("GET", "/api/ghost2/command/bans?limit=50", null) { json, err ->
             if (err != null) {
-                out.text = "Report nahi aayi: $err"
+                out.text = "Report did not load: $err"
                 return@api
             }
             val bans = json!!.optJSONArray("bans")
             val sb = StringBuilder()
             sb.append("Active ban: ").append(json.optInt("active_count")).append("\n")
             sb.append(json.optString("proof_note")).append("\n\n")
-            if (bans == null || bans.length() == 0) sb.append("Koi ban record nahi.")
+            if (bans == null || bans.length() == 0) sb.append("No ban records.")
             for (i in 0 until (bans?.length() ?: 0)) {
                 val b = bans!!.getJSONObject(i)
                 val proof = b.optJSONObject("proof") ?: JSONObject()
-                sb.append(if (b.optBoolean("active")) "● ACTIVE " else "○ khatam ")
+                sb.append(if (b.optBoolean("active")) "● ACTIVE " else ○ ended ")
                 sb.append(b.optString("kind")).append(" ban")
                 val uid = b.optString("user_id")
                 sb.append(" | ID: ").append(
                     if (uid.isNotEmpty() && uid != "null") uid
                     else "#" + b.optString("user_hash_short"))
                 if (b.optBoolean("permanent")) sb.append(" | permanent")
-                else if (!b.isNull("until")) sb.append(" | kab tak: ")
+                else if (!b.isNull("until")) sb.append( | until: ")
                     .append(fmtTime(b.optLong("until")))
                 sb.append("\n  proof: rule=").append(proof.optString("rule"))
                 sb.append(", source=").append(proof.optString("source"))
                 val room = proof.optString("room_id")
                 if (room.isNotEmpty()) sb.append(", room=").append(room)
-                sb.append(", kitni baar=").append(proof.optInt("count"))
-                sb.append("\n  pehli baar: ").append(fmtTime(proof.optLong("first_at")))
-                sb.append(" | aakhri: ").append(fmtTime(proof.optLong("last_at")))
+                sb.append(", times=").append(proof.optInt("count"))
+                sb.append(\n  first: ").append(fmtTime(proof.optLong("first_at")))
+                sb.append( | last: ").append(fmtTime(proof.optLong("last_at")))
                 sb.append("\n\n")
             }
             out.text = sb.toString()
@@ -480,36 +669,36 @@ class MainActivity : Activity() {
 
     private fun showActivity() {
         val body = screenBody()
-        body.addView(label("Ghost2 ne kya seekha / kya kiya — " + current.label))
-        val lesson = input("Nayi seekh likho (yaad rahegi)")
+        body.addView(label(What Ghost2 learned / did — " + current.label))
+        val lesson = input("Write a new lesson (it will be remembered)")
         body.addView(lesson)
-        body.addView(actionButton("Seekha do") {
+        body.addView(actionButton("Teach") {
             api("POST", "/api/ghost2/command/learn", JSONObject()
                 .put("lesson", lesson.text.toString())) { _, err ->
                 if (err == null) showActivity()
-                else statusText.text = "Seekh nahi gayi: $err"
+                else statusText.text = "Lesson failed: $err"
             }
         })
-        val out = label("Load ho raha hai...", 14f)
+        val out = label("Loading...", 14f)
         body.addView(out)
         api("GET", "/api/ghost2/command/activity?limit=50", null) { json, err ->
             if (err != null) {
-                out.text = "List nahi aayi: $err"
+                out.text = "List did not load: $err"
                 return@api
             }
             val sb = StringBuilder()
             val skills = json!!.optJSONArray("skills")
-            sb.append("Seekhe hue kaam:\n")
+            sb.append("Learned work:\n")
             for (i in 0 until (skills?.length() ?: 0)) {
                 sb.append("• ").append(skills!!.getJSONObject(i).optString("label"))
                     .append("\n")
             }
-            sb.append("\nSeekha / Kiya (naye pehle):\n\n")
+            sb.append("\nLearned / Done (new first):\n\n")
             val items = json.optJSONArray("activity")
-            if (items == null || items.length() == 0) sb.append("Abhi kuch nahi.")
+            if (items == null || items.length() == 0) sb.append("Nothing yet.")
             for (i in 0 until (items?.length() ?: 0)) {
                 val a = items!!.getJSONObject(i)
-                sb.append(if (a.optString("type") == "seekha") "SEEKHA " else "KIYA ")
+                sb.append(if (a.optString("type") == "seekha") LEARNED " else DONE ")
                 sb.append(fmtTime(a.optLong("at"))).append("\n")
                 sb.append(a.optString("text")).append("\n")
                 val result = a.optString("result")
@@ -622,13 +811,13 @@ class MainActivity : Activity() {
         if (requestCode == 79 && continuousVoice) {
             if (grantResults.firstOrNull() ==
                 PackageManager.PERMISSION_GRANTED) {
-                statusText.text = "Voice ON — sun rahi hu, bolo"
+                statusText.text = "Voice ON — listening, speak"
                 startVoiceService()
             } else {
                 continuousVoice = false
                 refreshVoiceButton?.invoke()
                 statusText.text =
-                    "Mic permission nahi mili — Voice ON karke permission do"
+                    "Mic permission not given — turn voice ON and allow it"
             }
         }
     }
@@ -647,13 +836,13 @@ class MainActivity : Activity() {
             val said = data?.getStringArrayListExtra(
                 RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
             voiceDraftInput?.setText(said)
-            statusText.text = "Voice draft ready — sun kar approve karo"
+            statusText.text = "Voice draft ready — listen and approve"
         }
         if (requestCode == 78 && resultCode == RESULT_OK) {
             val said = data?.getStringArrayListExtra(
                 RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
             chatInput?.setText(said)
-            statusText.text = "Voice likh gaya — Bhejo dabao"
+            statusText.text = "Voice typed — press Send"
         }
     }
 
@@ -662,17 +851,17 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("ghost2", MODE_PRIVATE)
         body.addView(label("Phone Bridge — " + current.label))
         body.addView(label(
-            "1) Accessibility settings me Ghost2 Phone Bridge ON karo. " +
-                "2) Yahan bridge ON karo. Password/OTP/paisa band hai. " +
-                "Reply draft approve ke baad hi jayega.", 13f))
+            1) Turn ON Ghost2 Phone Bridge in Accessibility settings. " +
+                2) Turn the bridge ON here. Password/OTP/money stay blocked. " +
+                "A reply goes only after you approve the draft.", 13f))
         val out = label("", 14f)
-        body.addView(actionButton("Accessibility settings kholo") {
+        body.addView(actionButton("Open Accessibility settings") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         val toggle = actionButton("") {}
         fun refreshToggle() {
             toggle.text = if (prefs.getBoolean("bridge_on", false))
-                "Bridge ON hai — band karo" else "Bridge OFF hai — ON karo"
+                "Bridge is ON — turn OFF" else "Bridge is OFF — turn ON"
         }
         toggle.setOnClickListener {
             val nowOn = !prefs.getBoolean("bridge_on", false)
@@ -683,45 +872,45 @@ class MainActivity : Activity() {
         }
         refreshToggle()
         body.addView(toggle)
-        val pkg = input("App package (jaise com.whatsapp)")
+        val pkg = input("App package (like com.whatsapp)")
         body.addView(pkg)
-        body.addView(actionButton("App kholo") {
+        body.addView(actionButton("Open app") {
             api("POST", "/api/ghost2/phone/command", JSONObject()
                 .put("action", "open_app")
                 .put("params", JSONObject()
                     .put("package", pkg.text.toString().trim()))) { _, err ->
-                out.text = err ?: "Command gaya — app khul raha hoga"
+                out.text = err ?: "Command sent — the app should open"
             }
         })
-        body.addView(actionButton("Screen padho") {
+        body.addView(actionButton("Read screen") {
             api("POST", "/api/ghost2/phone/command", JSONObject()
                 .put("action", "read_screen")
                 .put("params", JSONObject())) { _, err ->
-                out.text = err ?: "Command gaya — result niche status me"
+                out.text = err ?: "Command sent — result in status below"
             }
         })
-        body.addView(label("Reply draft (approve bina nahi jayega)"))
-        val draft = input("Reply likho ya voice se bolo")
+        body.addView(label("Reply draft (will not go without approval)"))
+        val draft = input("Write the reply or speak it")
         voiceDraftInput = draft
         body.addView(draft)
-        body.addView(actionButton("Voice se bolo (Hindi)") {
+        body.addView(actionButton("Speak by voice (Hindi)") {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Reply bolo")
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak the reply")
             try { startActivityForResult(intent, 77) }
-            catch (e: Exception) { out.text = "Voice nahi chala: " + e.message }
+            catch (e: Exception) { out.text = Voice failed: " + e.message }
         })
-        body.addView(actionButton("Draft suno (Hindi awaaz)") {
+        body.addView(actionButton("Listen to draft (Hindi voice)") {
             speakHindi(draft.text.toString())
         })
-        body.addView(actionButton("Draft banao") {
+        body.addView(actionButton("Create draft") {
             api("POST", "/api/ghost2/phone/draft", JSONObject()
                 .put("text", draft.text.toString().trim())
                 .put("kind", "voice")) { _, err ->
                 if (err == null) { draft.setText(""); showPhone() }
-                else out.text = "Draft nahi bana: $err"
+                else out.text = "Draft failed: $err"
             }
         })
         body.addView(out)
@@ -730,10 +919,10 @@ class MainActivity : Activity() {
         }
         body.addView(draftsBox)
         api("GET", "/api/ghost2/phone/drafts", null) { json, err ->
-            if (err != null) { out.text = "Draft list nahi aayi: $err"; return@api }
+            if (err != null) { out.text = "Draft list did not load: $err"; return@api }
             val drafts = json!!.optJSONArray("drafts")
             if (drafts == null || drafts.length() == 0) {
-                draftsBox.addView(label("Koi draft pending nahi.", 14f))
+                draftsBox.addView(label("No pending drafts.", 14f))
             }
             for (i in 0 until (drafts?.length() ?: 0)) {
                 val d = drafts!!.getJSONObject(i)
@@ -742,14 +931,14 @@ class MainActivity : Activity() {
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                 }
-                row.addView(actionButton("Suno") { speakHindi(text) },
+                row.addView(actionButton("Listen") { speakHindi(text) },
                     LinearLayout.LayoutParams(0, -2, 1f))
-                row.addView(actionButton("Approve + bhejo") {
+                row.addView(actionButton("Approve + send") {
                     api("POST", "/api/ghost2/phone/draft/decide", JSONObject()
                         .put("draft_id", d.optString("draft_id"))
                         .put("approve", true)) { _, e2 ->
                         if (e2 == null) showPhone()
-                        else out.text = "Approve nahi hua: $e2"
+                        else out.text = "Approve failed: $e2"
                     }
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 row.addView(actionButton("Reject") {
@@ -757,7 +946,7 @@ class MainActivity : Activity() {
                         .put("draft_id", d.optString("draft_id"))
                         .put("approve", false)) { _, e2 ->
                         if (e2 == null) showPhone()
-                        else out.text = "Reject nahi hua: $e2"
+                        else out.text = "Reject failed: $e2"
                     }
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 draftsBox.addView(row)
@@ -768,7 +957,7 @@ class MainActivity : Activity() {
                 val recent = json.optJSONArray("recent")
                 val sb = StringBuilder()
                 sb.append("Phone: ")
-                    .append(if (json.optBoolean("phone_seen")) "juda hai" else "nahi juda")
+                    .append(if (json.optBoolean("phone_seen")) "connected" else "not connected")
                     .append(" | bridge: ")
                     .append(if (json.optBoolean("bridge_on")) "ON" else "OFF")
                     .append(" | app: ").append(json.optString("current_package"))
@@ -803,9 +992,9 @@ class MainActivity : Activity() {
         fun confirm(title: String, run: () -> Unit) {
             android.app.AlertDialog.Builder(this)
                 .setTitle(title)
-                .setMessage(current.label + " me ye kaam pakka karna hai?")
-                .setPositiveButton("Haan") { _, _ -> run() }
-                .setNegativeButton("Nahi", null).show()
+                .setMessage(current.label + " — do this for sure?")
+                .setPositiveButton("Yes") { _, _ -> run() }
+                .setNegativeButton("No", null).show()
         }
         // Treasury
         content.addView(label("Treasury — " + current.label, 20f))
@@ -813,7 +1002,7 @@ class MainActivity : Activity() {
         content.addView(bal)
         fun loadBal() {
             api("GET", "/api/owner/treasury", null) { json, err ->
-                bal.text = if (err != null) "Balance nahi mila: $err"
+                bal.text = if (err != null) "Balance not found: $err"
                     else "Balance: " + json!!.optLong("balance") + " coins"
             }
         }
@@ -821,28 +1010,28 @@ class MainActivity : Activity() {
         content.addView(actionButton("Balance refresh") { loadBal() })
         val adjAmt = input("Amount (add / deduct)")
         content.addView(adjAmt)
-        content.addView(actionButton("Treasury me add") {
+        content.addView(actionButton("Add to Treasury") {
             confirm("Treasury add") {
                 api("POST", "/api/owner/treasury/adjust", JSONObject()
                     .put("delta", adjAmt.text.toString().trim().toLongOrNull() ?: 0)
                     .put("idempotency_key", key())) { j, e -> show(j, e); loadBal() }
             }
         })
-        content.addView(actionButton("Treasury se deduct") {
+        content.addView(actionButton("Deduct from Treasury") {
             confirm("Treasury deduct") {
                 api("POST", "/api/owner/treasury/adjust", JSONObject()
                     .put("delta", -(adjAmt.text.toString().trim().toLongOrNull() ?: 0))
                     .put("idempotency_key", key())) { j, e -> show(j, e); loadBal() }
             }
         })
-        val sendId = input("User ID (coins bhejne ke liye)")
+        val sendId = input("User ID (to send coins)")
         val sendAmt = input("Amount")
         val sendType = input("Wallet type: normal / coinseller / merchant")
         sendType.setText("normal")
         content.addView(sendId); content.addView(sendAmt)
         content.addView(sendType)
-        content.addView(actionButton("ID ko coins bhejo") {
-            confirm("Coins bhejo") {
+        content.addView(actionButton("Send coins to ID") {
+            confirm("Send coins") {
                 api("POST", "/api/owner/treasury/transfer", JSONObject()
                     .put("to_user_id", sendId.text.toString().trim())
                     .put("amount", sendAmt.text.toString().trim().toLongOrNull() ?: 0)
@@ -850,8 +1039,8 @@ class MainActivity : Activity() {
                     .put("idempotency_key", key())) { j, e -> show(j, e); loadBal() }
             }
         })
-        content.addView(actionButton("ID se coins wapas lo") {
-            confirm("Coins wapas") {
+        content.addView(actionButton("Take coins back from ID") {
+            confirm("Take coins back") {
                 api("POST", "/api/owner/treasury/withdraw", JSONObject()
                     .put("from_user_id", sendId.text.toString().trim())
                     .put("amount", sendAmt.text.toString().trim().toLongOrNull() ?: 0)
@@ -859,7 +1048,7 @@ class MainActivity : Activity() {
                     .put("idempotency_key", key())) { j, e -> show(j, e); loadBal() }
             }
         })
-        content.addView(actionButton("ID ki history") {
+        content.addView(actionButton("ID history") {
             api("GET", "/api/owner/treasury/history?user_id=" +
                 java.net.URLEncoder.encode(sendId.text.toString().trim(), "UTF-8"),
                 null) { j, e -> show(j, e) }
@@ -868,14 +1057,14 @@ class MainActivity : Activity() {
         content.addView(label("Manage — " + current.label, 20f))
         val uId = input("User ID")
         content.addView(uId)
-        content.addView(actionButton("ID ki jaankari") {
+        content.addView(actionButton("ID details") {
             api("GET", "/api/owner/user-detail?user_id=" +
                 java.net.URLEncoder.encode(uId.text.toString().trim(), "UTF-8"),
                 null) { j, e -> show(j, e) }
         })
-        val uName = input("Naya naam")
+        val uName = input("New name")
         content.addView(uName)
-        content.addView(actionButton("Naam badlo") {
+        content.addView(actionButton("Change name") {
             api("POST", "/api/owner/user-manage", JSONObject()
                 .put("user_id", uId.text.toString().trim())
                 .put("display_name", uName.text.toString().trim()))
@@ -883,7 +1072,7 @@ class MainActivity : Activity() {
         })
         val uVip = input("VIP level 0-18")
         content.addView(uVip)
-        content.addView(actionButton("VIP set karo") {
+        content.addView(actionButton("Set VIP") {
             api("POST", "/api/owner/user-manage", JSONObject()
                 .put("user_id", uId.text.toString().trim())
                 .put("vip_level", uVip.text.toString().trim().toIntOrNull() ?: 0))
@@ -902,10 +1091,10 @@ class MainActivity : Activity() {
                 .put("banned", false)) { j, e -> show(j, e) }
         })
         val wAmt = input("Wallet amount")
-        val wAsset = input("coins ya diamonds")
+        val wAsset = input("coins or diamonds")
         wAsset.setText("coins")
         content.addView(wAmt); content.addView(wAsset)
-        content.addView(actionButton("Wallet me add") {
+        content.addView(actionButton("Add to wallet") {
             confirm("Wallet add") {
                 api("POST", "/api/owner/wallet-adjust", JSONObject()
                     .put("user_id", uId.text.toString().trim())
@@ -914,7 +1103,7 @@ class MainActivity : Activity() {
                     .put("idempotency_key", key())) { j, e -> show(j, e) }
             }
         })
-        content.addView(actionButton("Wallet se deduct") {
+        content.addView(actionButton("Deduct from wallet") {
             confirm("Wallet deduct") {
                 api("POST", "/api/owner/wallet-adjust", JSONObject()
                     .put("user_id", uId.text.toString().trim())
@@ -926,7 +1115,7 @@ class MainActivity : Activity() {
         val uPos = input("Position: normal / coinseller / merchant")
         uPos.setText("normal")
         content.addView(uPos)
-        content.addView(actionButton("Position set karo") {
+        content.addView(actionButton("Set position") {
             confirm("Position") {
                 api("POST", "/api/owner/position", JSONObject()
                     .put("user_id", uId.text.toString().trim())
@@ -941,37 +1130,37 @@ class MainActivity : Activity() {
        naya set karo, teeno app me ek saath badal jayega. */
     private fun showPassword() {
         content.removeAllViews()
-        statusText.text = "Password badlo — teeno app me ek saath"
+        statusText.text = "Change password — all three apps together"
         val email = input("Owner email")
         email.setText("mishrajii7991@gmail.com")
-        val cur = input("Purana password", password = true)
-        val newPw = input("Naya password", password = true)
-        val confirm = input("Naya password phir se", password = true)
+        val cur = input("Old password", password = true)
+        val newPw = input("New password", password = true)
+        val confirm = input("New password again", password = true)
         content.addView(label("Password change / reset"))
         content.addView(email)
         content.addView(cur)
         content.addView(newPw)
         content.addView(confirm)
-        content.addView(actionButton("Password badal do") {
+        content.addView(actionButton("Change password") {
             if (newPw.text.toString().trim().length < 6) {
-                statusText.text = "Naya password kam se kam 6 akshar ka rakho"
+                statusText.text = "New password must be at least 6 characters"
                 return@actionButton
             }
             if (newPw.text.toString().trim() !=
                 confirm.text.toString().trim()) {
-                statusText.text = "Dono naya password ek jaise nahi hain"
+                statusText.text = "Both new passwords do not match"
                 return@actionButton
             }
-            statusText.text = "Password badal raha hai..."
+            statusText.text = "Changing password..."
             changePasswordAll(email.text.toString().trim().lowercase(),
                 cur.text.toString().trim(),
                 newPw.text.toString().trim()) { doneApps, err ->
                 statusText.text = if (doneApps.isEmpty())
-                    "Password nahi badla: " +
+                    Password not changed: " +
                         if (err == "unauthorized")
-                            "purana password galat hai" else "$err"
-                else "Password badal gaya: " + doneApps.joinToString(", ") +
-                    ". Ab naye password se login hoga."
+                            "old password is wrong" else "$err"
+                else Password changed: " + doneApps.joinToString(", ") +
+                    ". Login with the new password now."
             }
         })
     }
@@ -1098,7 +1287,7 @@ class MainActivity : Activity() {
                     if (code == 401 && auth) {
                         getSharedPreferences("ghost2", MODE_PRIVATE).edit()
                             .remove("token_" + app.id).apply()
-                        error = "login khatam, dobara login karo"
+                        error = "login ended, login again"
                     }
                 }
             } catch (e: Exception) {

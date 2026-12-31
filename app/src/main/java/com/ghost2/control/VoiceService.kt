@@ -79,7 +79,7 @@ class VoiceService : Service() {
                     return START_NOT_STICKY
                 }
                 running = true
-                startForeground(42, buildNotification("Sun rahi hu, bolo"))
+                startForeground(42, buildNotification("Listening, speak"))
                 event("state", "on")
                 startListening()
                 return START_STICKY
@@ -105,13 +105,13 @@ class VoiceService : Service() {
             Notification.Builder(this, "ghost2_voice")
         else Notification.Builder(this)
         return builder
-            .setContentTitle("Ghost2 voice ON hai")
+            .setContentTitle("Ghost2 voice is ON")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause,
-                "Voice band karo", stopIntent)
+                "Turn voice OFF", stopIntent)
             .build()
     }
 
@@ -173,7 +173,7 @@ class VoiceService : Service() {
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            updateNotification("Voice sunna nahi chala, phir koshish kar rahi hu")
+            updateNotification("Voice listening failed, trying again")
             scheduleListening(3000)
             return
         }
@@ -182,12 +182,12 @@ class VoiceService : Service() {
             recognizer?.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     if (running && !busy) {
-                        updateNotification("Sun rahi hu, bolo")
-                        event("status", "Voice ON — sun rahi hu, bolo")
+                        updateNotification("Listening, speak")
+                        event("status", "Voice ON — listening, speak")
                     }
                 }
                 override fun onBeginningOfSpeech() {
-                    if (running) event("status", "Sun rahi hu...")
+                    if (running) event("status", "Listening...")
                 }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
@@ -269,21 +269,21 @@ class VoiceService : Service() {
         if (script != null) {
             busy = false
             event("ghost", script)
-            event("status", "Ghost bol rahi hai...")
-            updateNotification("Ghost bol rahi hai...")
+            event("status", "Ghost is speaking...")
+            updateNotification("Ghost is speaking...")
             speakHindi(script) {
                 if (text.lowercase().contains("band karo") ||
                     text.lowercase().contains("chup karo")) {
                     stopVoice()
                 } else {
-                    event("status", "Voice ON — sun rahi hu, bolo")
+                    event("status", "Voice ON — listening, speak")
                     scheduleListening(150)
                 }
             }
             return
         }
-        event("status", "Ghost soch rahi hai...")
-        updateNotification("Ghost soch rahi hai...")
+        event("status", "Ghost is thinking...")
+        updateNotification("Ghost is thinking...")
         val prefs = getSharedPreferences("ghost2", MODE_PRIVATE)
         val appId = prefs.getString("current_app", "tinni") ?: "tinni"
         val token = prefs.getString("token_$appId", "") ?: ""
@@ -324,17 +324,17 @@ class VoiceService : Service() {
                 busy = false
                 if (!running) return@post
                 if (error != null || reply.isNullOrBlank()) {
-                    val msg = "Jawab nahi aaya, phir bolo"
+                    val msg = "No reply came, speak again"
                     event("ghost", msg)
                     updateNotification(msg)
                     speakHindi(msg) { scheduleListening(150) }
                 } else {
                     event("ghost", reply!!)
-                    event("status", "Ghost bol rahi hai...")
-                    updateNotification("Ghost bol rahi hai...")
+                    event("status", "Ghost is speaking...")
+                    updateNotification("Ghost is speaking...")
                     // Har jawab voice me, Hindi achhe se.
                     speakHindi(reply!!) {
-                        event("status", "Voice ON — sun rahi hu, bolo")
+                        event("status", "Voice ON — listening, speak")
                         scheduleListening(150)
                     }
                 }
