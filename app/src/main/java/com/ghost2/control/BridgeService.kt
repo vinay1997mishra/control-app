@@ -106,7 +106,7 @@ class BridgeService : AccessibilityService() {
         conn.outputStream.use { it.write(body.toString().toByteArray()) }
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = BufferedReader(InputStreamReader(stream)).readText()
+        val text = if (stream == null) "" else BufferedReader(InputStreamReader(stream)).readText()
         return try { JSONObject(text) } catch (e: Exception) { null }
     }
 
@@ -162,7 +162,7 @@ class BridgeService : AccessibilityService() {
                     || uri.host.isNullOrEmpty()) {
                     return false to "invalid url"
                 }
-                val host = uri.host!!.lowercase()
+                val host = uri.host?.lowercase() ?: return false to "invalid url"
                 if (Regex("(pay|bank|wallet|upi|password|finance|loan|credit|debit)")
                         .containsMatchIn(host)) {
                     return false to "this page is blocked (money/password)"

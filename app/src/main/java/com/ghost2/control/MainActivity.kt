@@ -540,7 +540,7 @@ class MainActivity : Activity() {
                 addBubble("ghost", "Old chat did not load: $err")
                 return@api
             }
-            val msgs = json!!.optJSONArray("messages")
+            val msgs = json?.optJSONArray("messages")
             if (msgs == null || msgs.length() == 0) {
                 addBubble("ghost",
                     "Mr. Wrong, I am Ghost. Tell me, what is it?")
@@ -569,7 +569,7 @@ class MainActivity : Activity() {
                     apiApp(app, "POST", "/api/ghost2/command/command",
                         JSONObject().put("text", text)) { json, err ->
                         val reply = app.label + ": " +
-                            (err ?: json!!.optString("reply"))
+                            (err ?: json?.optString("reply") ?: "No reply came")
                         addBubble("ghost", reply)
                         if (continuousVoice) speakViaService(reply)
                         else speakHindi(reply)
@@ -594,7 +594,7 @@ class MainActivity : Activity() {
                         "Voice ON — listening, speak"
                     else current.label + " — logged in"
                 } else {
-                    val reply = json!!.optString("reply")
+                    val reply = json?.optString("reply") ?: "No reply came"
                     addBubble("ghost", reply)
                     // Har jawab voice me aayega, automatic.
                     if (continuousVoice) {
@@ -676,7 +676,7 @@ class MainActivity : Activity() {
         body.addView(actionButton("Send command") {
             api("POST", "/api/ghost2/command/command",
                 JSONObject().put("text", cmd.text.toString())) { json, err ->
-                out.text = err ?: json!!.optString("reply")
+                out.text = err ?: json?.optString("reply") ?: "No reply came"
                 if (err == null) cmd.setText("")
             }
         })
@@ -706,10 +706,10 @@ class MainActivity : Activity() {
                 .put("reason", reason.text.toString().trim())) { json, err ->
                 out.text = when {
                     err != null -> "Ban failed: $err"
-                    json!!.optString("full_ban_error").isNotEmpty() ->
+                    json?.optString("full_ban_error").orEmpty().isNotEmpty() ->
                         "Chat/voice ban done. Full ID ban did not apply: " +
-                            json.optString("full_ban_error")
-                    else -> "ID " + json.optString("user_id") + " is banned (permanent)."
+                            json?.optString("full_ban_error").orEmpty()
+                    else -> "ID " + json?.optString("user_id").orEmpty() + " is banned (permanent)."
                 }
             }
         })
@@ -717,7 +717,7 @@ class MainActivity : Activity() {
             api("POST", "/api/ghost2/command/unban", JSONObject()
                 .put("user_id", id.text.toString().trim())) { json, err ->
                 out.text = if (err != null) "Unban failed: $err"
-                else "ID " + json!!.optString("user_id") + " ban removed."
+                else "ID " + json?.optString("user_id").orEmpty() + " ban removed."
             }
         })
         body.addView(out)
@@ -729,6 +729,37 @@ class MainActivity : Activity() {
 
     private fun showReport() {
         val body = screenBody()
+        body.addView(label("Report — " + current.label))
+        val userOut = label("User reports loading...", 14f)
+        body.addView(userOut)
+        api("GET", "/api/ghost2/command/reports?limit=50", null) { json, err ->
+            if (err != null) {
+                userOut.text = "User reports did not load: $err"
+            } else {
+                val reps = json?.optJSONArray("reports")
+                val sb = StringBuilder()
+                sb.append("User reports for Ghost2: ")
+                    .append(json?.optInt("pending_count") ?: 0)
+                    .append(" pending\n\n")
+                if (reps == null || reps.length() == 0) {
+                    sb.append("No user reports yet.")
+                }
+                for (i in 0 until (reps?.length() ?: 0)) {
+                    val r = reps!!.getJSONObject(i)
+                    sb.append("● ").append(r.optString("status"))
+                        .append(" | room: ").append(r.optString("room_id"))
+                        .append("\n  reporter: ").append(r.optString("reporter_id"))
+                    val target = r.optString("target_user_id")
+                    if (target.isNotEmpty() && target != "null") {
+                        sb.append(" | reported ID: ").append(target)
+                    }
+                    sb.append("\n  reason: ").append(r.optString("reason"))
+                        .append("\n  ").append(fmtTime(r.optLong("at")))
+                        .append("\n\n")
+                }
+                userOut.text = sb.toString()
+            }
+        }
         body.addView(label("Ban Report + Proof — " + current.label))
         val out = label("Loading...", 14f)
         body.addView(out)
@@ -737,10 +768,10 @@ class MainActivity : Activity() {
                 out.text = "Report did not load: $err"
                 return@api
             }
-            val bans = json!!.optJSONArray("bans")
+            val bans = json?.optJSONArray("bans")
             val sb = StringBuilder()
-            sb.append("Active ban: ").append(json.optInt("active_count")).append("\n")
-            sb.append(json.optString("proof_note")).append("\n\n")
+            sb.append("Active ban: ").append(json?.optInt("active_count") ?: 0).append("\n")
+            sb.append(json?.optString("proof_note").orEmpty()).append("\n\n")
             if (bans == null || bans.length() == 0) sb.append("No ban records.")
             for (i in 0 until (bans?.length() ?: 0)) {
                 val b = bans!!.getJSONObject(i)
@@ -787,14 +818,14 @@ class MainActivity : Activity() {
                 return@api
             }
             val sb = StringBuilder()
-            val skills = json!!.optJSONArray("skills")
+            val skills = json?.optJSONArray("skills")
             sb.append("Learned work:\n")
             for (i in 0 until (skills?.length() ?: 0)) {
                 sb.append("• ").append(skills!!.getJSONObject(i).optString("label"))
                     .append("\n")
             }
             sb.append("\nLearned / Done (new first):\n\n")
-            val items = json.optJSONArray("activity")
+            val items = json?.optJSONArray("activity")
             if (items == null || items.length() == 0) sb.append("Nothing yet.")
             for (i in 0 until (items?.length() ?: 0)) {
                 val a = items!!.getJSONObject(i)
@@ -1020,7 +1051,7 @@ class MainActivity : Activity() {
         body.addView(draftsBox)
         api("GET", "/api/ghost2/phone/drafts", null) { json, err ->
             if (err != null) { out.text = "Draft list did not load: $err"; return@api }
-            val drafts = json!!.optJSONArray("drafts")
+            val drafts = json?.optJSONArray("drafts")
             if (drafts == null || drafts.length() == 0) {
                 draftsBox.addView(label("No pending drafts.", 14f))
             }
@@ -1103,7 +1134,7 @@ class MainActivity : Activity() {
         fun loadBal() {
             api("GET", "/api/owner/treasury", null) { json, err ->
                 bal.text = if (err != null) "Balance not found: $err"
-                    else "Balance: " + json!!.optLong("balance") + " coins"
+                    else "Balance: " + (json?.optLong("balance") ?: 0L) + " coins"
             }
         }
         loadBal()
@@ -1384,7 +1415,7 @@ class MainActivity : Activity() {
                 }
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = BufferedReader(InputStreamReader(stream)).readText()
+                val text = if (stream == null) "" else BufferedReader(InputStreamReader(stream)).readText()
                 val json = try { JSONObject(text) } catch (e: Exception) { JSONObject() }
                 if (code in 200..299 && json.optBoolean("ok", true)) {
                     result = json

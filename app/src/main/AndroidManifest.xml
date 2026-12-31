@@ -17,6 +17,7 @@
     <application
         android:label="Ghost2 Control"
         android:theme="@android:style/Theme.Material.NoActionBar"
+        android:allowBackup="false"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"

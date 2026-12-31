@@ -341,7 +341,7 @@ class VoiceService : Service() {
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream
                     else conn.errorStream
-                val body = BufferedReader(InputStreamReader(stream)).readText()
+                val body = if (stream == null) "" else BufferedReader(InputStreamReader(stream)).readText()
                 val json = try { JSONObject(body) }
                     catch (e: Exception) { JSONObject() }
                 if (code in 200..299 && json.optBoolean("ok", true)) {
@@ -361,11 +361,11 @@ class VoiceService : Service() {
                     updateNotification(msg)
                     speakHindi(msg) { scheduleListening(150) }
                 } else {
-                    event("ghost", reply!!)
+                    event("ghost", reply.orEmpty())
                     event("status", "Ghost is speaking...")
                     updateNotification("Ghost is speaking...")
                     // Har jawab voice me, Hindi achhe se.
-                    speakHindi(reply!!) {
+                    speakHindi(reply.orEmpty()) {
                         event("status", "Voice ON — listening, speak")
                         scheduleListening(150)
                     }
