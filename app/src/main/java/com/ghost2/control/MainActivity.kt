@@ -316,7 +316,7 @@ class MainActivity : Activity() {
                             else -> "Login failed: $err"
                         }
                     } else {
-                        statusText.text = Logged in: " +
+                        statusText.text = "Logged in: " +
                             doneApps.joinToString(", ")
                         showHome()
                     }
@@ -607,7 +607,7 @@ class MainActivity : Activity() {
                 out.text = when {
                     err != null -> "Ban failed: $err"
                     json!!.optString("full_ban_error").isNotEmpty() ->
-                        Chat/voice ban done. Full ID ban did not apply: " +
+                        "Chat/voice ban done. Full ID ban did not apply: " +
                             json.optString("full_ban_error")
                     else -> "ID " + json.optString("user_id") + " is banned (permanent)."
                 }
@@ -645,7 +645,7 @@ class MainActivity : Activity() {
             for (i in 0 until (bans?.length() ?: 0)) {
                 val b = bans!!.getJSONObject(i)
                 val proof = b.optJSONObject("proof") ?: JSONObject()
-                sb.append(if (b.optBoolean("active")) "● ACTIVE " else ○ ended ")
+                sb.append(if (b.optBoolean("active")) "● ACTIVE " else "○ ended ")
                 sb.append(b.optString("kind")).append(" ban")
                 val uid = b.optString("user_id")
                 sb.append(" | ID: ").append(
@@ -900,7 +900,7 @@ class MainActivity : Activity() {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
             intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak the reply")
             try { startActivityForResult(intent, 77) }
-            catch (e: Exception) { out.text = Voice failed: " + e.message }
+            catch (e: Exception) { out.text = "Voice failed: " + e.message }
         })
         body.addView(actionButton("Listen to draft (Hindi voice)") {
             speakHindi(draft.text.toString())
@@ -1156,10 +1156,10 @@ class MainActivity : Activity() {
                 cur.text.toString().trim(),
                 newPw.text.toString().trim()) { doneApps, err ->
                 statusText.text = if (doneApps.isEmpty())
-                    Password not changed: " +
+                    "Password not changed: " +
                         if (err == "unauthorized")
                             "old password is wrong" else "$err"
-                else Password changed: " + doneApps.joinToString(", ") +
+                else "Password changed: " + doneApps.joinToString(", ") +
                     ". Login with the new password now."
             }
         })
