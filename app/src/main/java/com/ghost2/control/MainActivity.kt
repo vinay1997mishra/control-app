@@ -729,6 +729,37 @@ class MainActivity : Activity() {
 
     private fun showReport() {
         val body = screenBody()
+        body.addView(label("Report — " + current.label))
+        val userOut = label("User reports loading...", 14f)
+        body.addView(userOut)
+        api("GET", "/api/ghost2/command/reports?limit=50", null) { json, err ->
+            if (err != null) {
+                userOut.text = "User reports did not load: $err"
+            } else {
+                val reps = json?.optJSONArray("reports")
+                val sb = StringBuilder()
+                sb.append("User reports for Ghost2: ")
+                    .append(json?.optInt("pending_count") ?: 0)
+                    .append(" pending\n\n")
+                if (reps == null || reps.length() == 0) {
+                    sb.append("No user reports yet.")
+                }
+                for (i in 0 until (reps?.length() ?: 0)) {
+                    val r = reps!!.getJSONObject(i)
+                    sb.append("● ").append(r.optString("status"))
+                        .append(" | room: ").append(r.optString("room_id"))
+                        .append("\n  reporter: ").append(r.optString("reporter_id"))
+                    val target = r.optString("target_user_id")
+                    if (target.isNotEmpty() && target != "null") {
+                        sb.append(" | reported ID: ").append(target)
+                    }
+                    sb.append("\n  reason: ").append(r.optString("reason"))
+                        .append("\n  ").append(fmtTime(r.optLong("at")))
+                        .append("\n\n")
+                }
+                userOut.text = sb.toString()
+            }
+        }
         body.addView(label("Ban Report + Proof — " + current.label))
         val out = label("Loading...", 14f)
         body.addView(out)
