@@ -708,8 +708,8 @@ class MainActivity : Activity() {
                     err != null -> "Ban failed: $err"
                     json?.optString("full_ban_error").orEmpty().isNotEmpty() ->
                         "Chat/voice ban done. Full ID ban did not apply: " +
-                            json.optString("full_ban_error")
-                    else -> "ID " + json.optString("user_id") + " is banned (permanent)."
+                            json?.optString("full_ban_error").orEmpty()
+                    else -> "ID " + json?.optString("user_id").orEmpty() + " is banned (permanent)."
                 }
             }
         })
@@ -770,8 +770,8 @@ class MainActivity : Activity() {
             }
             val bans = json?.optJSONArray("bans")
             val sb = StringBuilder()
-            sb.append("Active ban: ").append(json.optInt("active_count")).append("\n")
-            sb.append(json.optString("proof_note")).append("\n\n")
+            sb.append("Active ban: ").append(json?.optInt("active_count") ?: 0).append("\n")
+            sb.append(json?.optString("proof_note").orEmpty()).append("\n\n")
             if (bans == null || bans.length() == 0) sb.append("No ban records.")
             for (i in 0 until (bans?.length() ?: 0)) {
                 val b = bans!!.getJSONObject(i)
@@ -825,7 +825,7 @@ class MainActivity : Activity() {
                     .append("\n")
             }
             sb.append("\nLearned / Done (new first):\n\n")
-            val items = json.optJSONArray("activity")
+            val items = json?.optJSONArray("activity")
             if (items == null || items.length() == 0) sb.append("Nothing yet.")
             for (i in 0 until (items?.length() ?: 0)) {
                 val a = items!!.getJSONObject(i)
@@ -1134,7 +1134,7 @@ class MainActivity : Activity() {
         fun loadBal() {
             api("GET", "/api/owner/treasury", null) { json, err ->
                 bal.text = if (err != null) "Balance not found: $err"
-                    else "Balance: " + json?.optLong("balance") ?: 0L + " coins"
+                    else "Balance: " + (json?.optLong("balance") ?: 0L) + " coins"
             }
         }
         loadBal()
