@@ -83,7 +83,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.TRANSPARENT)
             visibility = View.GONE
-            setOnClickListener { showAppMenu() }
+            setOnClickListener { showMainMenu() }
         }
         titleRow.addView(menuButton)
         val title = TextView(this).apply {
@@ -142,7 +142,38 @@ class MainActivity : Activity() {
         }
 
 
-    /* 3-line menu: switch app inside, no re-login (2026-12-31). */
+    /* 3-line menu (2026-12-31): chat is full screen, everything
+       else lives in this menu. */
+    private fun showMainMenu() {
+        val items = arrayOf(
+            "Chat", "Switch app (" + current.label + ")",
+            "Command", "Ban / Unban", "Report", "Learned",
+            "Phone", "Password", "Owner Panel",
+            "Logout (" + current.label + ")")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Menu")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showChat()
+                    1 -> showAppMenu()
+                    2 -> showCommand()
+                    3 -> showBan()
+                    4 -> showReport()
+                    5 -> showActivity()
+                    6 -> showPhone()
+                    7 -> showPassword()
+                    8 -> showPanel()
+                    else -> {
+                        stopVoiceService()
+                        saveToken("")
+                        showHome()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun showAppMenu() {
         val names = apps.map {
             (if (it.id == current.id) "\u2713 " else "") + it.label
@@ -381,40 +412,13 @@ class MainActivity : Activity() {
             return
         }
         statusText.text = current.label + " — logged in"
-        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val names = listOf("Chat", "Command", "Ban", "Report", "Learned", "Phone", "Password", "Panel")
-        for ((i, name) in names.withIndex()) {
-            val b = Button(this).apply {
-                text = name
-                textSize = 11f
-                setOnClickListener {
-                    when (i) {
-                        0 -> showChat()
-                        1 -> showCommand()
-                        2 -> showBan()
-                        3 -> showReport()
-                        4 -> showActivity()
-                        5 -> showPhone()
-                        6 -> showPassword()
-                        else -> showPanel()
-                    }
-                }
-            }
-            tabs.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        content.addView(tabs)
-        content.addView(actionButton("Logout (" + current.label + ")") {
-            stopVoiceService()
-            saveToken("")
-            showHome()
-        })
-        // Chat start: app khulte hi Ghost2 se baat wali chat.
+        // Chat full screen (2026-12-31): no tabs, everything
+        // else is in the 3-line menu.
         showChat()
     }
 
     private fun screenBody(): LinearLayout {
-        // Tab ke neeche wala hissa: purana hata kar naya banao.
-        while (content.childCount > 2) content.removeViewAt(2)
+        content.removeAllViews()
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(body)
         return body
@@ -427,6 +431,10 @@ class MainActivity : Activity() {
     // chalti rahegi. Automatic band nahi hogi, jawab khud bolegi.
     private var continuousVoice = false
     private var chatBusy = false
+    // Chat command mode (2026-12-31): from this same chat, give a
+    // command for any app, or for all three apps at once.
+    private var chatCommandMode = false
+    private var chatAllApps = false
     private var refreshVoiceButton: (() -> Unit)? = null
     private var chatAddBubble: ((String, String) -> Unit)? = null
     private val voiceReceiver = object : BroadcastReceiver() {
@@ -447,6 +455,64 @@ class MainActivity : Activity() {
     private fun showChat() {
         val body = screenBody()
         body.addView(label("Chat with Ghost2 — " + current.label))
+        // Mode: normal chat, or command for any app from here.
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val chatModeBtn = actionButton("Chat") {}
+        val cmdModeBtn = actionButton("Command") {}
+        val appRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val appBtns = mutableListOf<Button>()
+        fun refreshMode() {
+            chatModeBtn.setBackgroundColor(
+                if (!chatCommandMode) Color.parseColor("#7B1FA2")
+                else Color.parseColor("#3A3A3A"))
+            cmdModeBtn.setBackgroundColor(
+                if (chatCommandMode) Color.parseColor("#7B1FA2")
+                else Color.parseColor("#3A3A3A"))
+            for ((i, b) in appBtns.withIndex()) {
+                val selected = if (i == 0) chatAllApps
+                    else !chatAllApps && apps[i - 1].id == current.id
+                b.setBackgroundColor(
+                    if (selected) Color.parseColor("#7B1FA2")
+                    else Color.parseColor("#3A3A3A"))
+            }
+            chatInput?.hint = if (chatCommandMode)
+                "Write a command for " +
+                    (if (chatAllApps) "all apps" else current.label)
+                else "Write to Ghost2"
+        }
+        chatModeBtn.setOnClickListener {
+            chatCommandMode = false; refreshMode()
+        }
+        cmdModeBtn.setOnClickListener {
+            chatCommandMode = true; refreshMode()
+        }
+        modeRow.addView(chatModeBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        modeRow.addView(cmdModeBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        body.addView(modeRow)
+        val allBtn = actionButton("All apps") {
+            chatAllApps = true; refreshMode()
+        }
+        appBtns.add(allBtn)
+        appRow.addView(allBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        for (app in apps) {
+            val b = actionButton(app.label) {
+                chatAllApps = false
+                if (current.id != app.id) {
+                    current = app
+                    getSharedPreferences("ghost2", MODE_PRIVATE).edit()
+                        .putString("current_app", current.id).apply()
+                    if (continuousVoice) startVoiceService()
+                    showChat()
+                } else refreshMode()
+            }
+            appBtns.add(b)
+            appRow.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        body.addView(appRow)
         val messagesBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -483,12 +549,37 @@ class MainActivity : Activity() {
         val msg = input("Write to Ghost2")
         chatInput = msg
         body.addView(msg)
+        refreshMode()
         fun sendText(raw: String) {
             val text = raw.trim()
             if (text.isEmpty() || chatBusy) return
             chatBusy = true
             addBubble("owner", text)
             msg.setText("")
+            if (chatCommandMode) {
+                // Command from chat: one app, or all three.
+                val targets = if (chatAllApps) apps else listOf(current)
+                statusText.text = "Command sent..."
+                var pending = targets.size
+                for (app in targets) {
+                    apiApp(app, "POST", "/api/ghost2/command/command",
+                        JSONObject().put("text", text)) { json, err ->
+                        val reply = app.label + ": " +
+                            (err ?: json!!.optString("reply"))
+                        addBubble("ghost", reply)
+                        if (continuousVoice) speakViaService(reply)
+                        else speakHindi(reply)
+                        pending--
+                        if (pending == 0) {
+                            chatBusy = false
+                            statusText.text = if (continuousVoice)
+                                "Voice ON — listening, speak"
+                            else current.label + " — logged in"
+                        }
+                    }
+                }
+                return
+            }
             statusText.text = "Ghost is thinking..."
             api("POST", "/api/ghost2/chat",
                 JSONObject().put("text", text)) { json, err ->
@@ -515,6 +606,15 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(actionButton("Send") {
             sendText(msg.text.toString())
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        // Write and speak: typed text is spoken in Hindi voice.
+        row.addView(actionButton("Speak") {
+            val t = msg.text.toString().trim()
+            if (t.isNotEmpty()) {
+                addBubble("owner", t)
+                if (continuousVoice) speakViaService(t)
+                else speakHindi(t)
+            }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val voiceButton = actionButton("") {}
         fun refreshVoice() {
@@ -553,15 +653,11 @@ class MainActivity : Activity() {
         row.addView(voiceButton, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(row)
         body.addView(label(
-            "Turn voice ON once — no button every time. " +
-                "It keeps running in the background with another app open. " +
-                "Ghost listens by herself, speaks every reply in Hindi voice, " +
-                "then starts listening again. It will not stop by itself — " +
-                "it stops only when you turn it off.", 12f))
-        // Har jawab voice me aayega, isliye OFF wala toggle nahi hai.
-        body.addView(label("Every reply comes in voice.", 12f))
-        body.addView(label(
-            "Touch a Ghost reply to hear it again (Hindi voice).", 12f))
+            "Voice ON once — Ghost listens and speaks every reply " +
+                "in Hindi voice. Command mode: give a command for " +
+                "any app from this chat. Speak: written text is " +
+                "spoken. Everything else is in the menu (top left).",
+            12f))
     }
 
     private fun showCommand() {
@@ -1254,9 +1350,15 @@ class MainActivity : Activity() {
     private fun api(
         method: String, path: String, body: JSONObject?,
         auth: Boolean = true, done: (JSONObject?, String?) -> Unit,
+    ) = apiApp(current, method, path, body, auth, done)
+
+    private fun apiApp(
+        app: AppInfo, method: String, path: String,
+        body: JSONObject?, auth: Boolean = true,
+        done: (JSONObject?, String?) -> Unit,
     ) {
-        val app = current
-        val tok = token()
+        val tok = getSharedPreferences("ghost2", MODE_PRIVATE)
+            .getString("token_" + app.id, "") ?: ""
         thread {
             var result: JSONObject? = null
             var error: String? = null
