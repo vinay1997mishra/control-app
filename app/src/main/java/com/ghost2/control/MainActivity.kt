@@ -131,6 +131,10 @@ class MainActivity : Activity() {
             this.hint = hint
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
+            // No autofill: it once glued a saved name onto the
+            // owner email on the login screen (emulator check).
+            if (Build.VERSION.SDK_INT >= 26)
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             if (password) inputType =
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
