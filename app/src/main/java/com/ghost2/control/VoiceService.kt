@@ -203,7 +203,7 @@ class VoiceService : Service() {
                         ?.firstOrNull()?.trim().orEmpty()
                     if (!running) return
                     if (said.isEmpty()) scheduleListening(250)
-                    else sendChat(said)
+                    else sendChat(fixTranscript(said))
                 }
                 override fun onPartialResults(partial: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -233,6 +233,25 @@ class VoiceService : Service() {
         }
     }
 
+
+    /* Recording me app ke naam galat sune jate hain
+       (Tinni->चीनी, voice room->वॉशरूम) — pakke naam sudharo. */
+    private fun fixTranscript(text: String): String {
+        var out = text
+        val fixes = listOf(
+            Regex("चीनी\\s*(ऐप|एप)") to "Tinni app",
+            Regex("टिन्नी") to "Tinni",
+            Regex("वॉशरूम\\s*में\\s*बात") to "voice room me baat",
+            Regex("वॉइस\\s*रूम") to "voice room",
+            Regex("घोस्ट") to "Ghost",
+            Regex("मिस्टर\\s*रॉंग") to "Mr. Wrong",
+            Regex("(?i)cheeni\\s+app") to "Tinni app",
+            Regex("(?i)washroom\\s+me\\s+baat") to "voice room me baat"
+        )
+        for ((re, rep) in fixes) out = re.replace(out, rep)
+        return out
+    }
+
     /* Script bana ke baat: aam baaton ka ready script jawab,
        model ka wait nahi, turant bolegi. Baaki baat model se. */
     private fun scriptReply(text: String): String? {
@@ -254,6 +273,19 @@ class VoiceService : Service() {
             t.contains("tum kaun") || t.contains("tum kon") ||
                 t.contains("aap kaun") ->
                 "Mai Ghost hu Mr. Wrong, tumhari apni AI."
+            t.contains("mera naam") || t.contains("मेरा नाम") ->
+                "Tumhara naam Mr. Wrong hai."
+            t.contains("tumhara naam") || t.contains("tera naam") ->
+                "Mera naam Ghost hai, Mr. Wrong."
+            t.contains("gali de") ->
+                "Room me gali confirm hogi to beep ke saath do ghante " +
+                    "mute, aur typing gali par star ke saath do ghante " +
+                    "chat ban lagega, Mr. Wrong."
+            t.contains("jhooth bolti") || t.contains("jhooth bolte") ->
+                "Nahi Mr. Wrong, mai jhooth nahi bolti."
+            t.contains("tinni") && t.contains("kya hota") ->
+                "Tinni voice-chat app hai, Mr. Wrong. Room me seat par " +
+                    "baith kar baat hoti hai aur gift jata hai."
             t.contains("band karo") || t.contains("chup karo") ->
                 "Thik hai Mr. Wrong, voice band kar rahi hu."
             else -> null
