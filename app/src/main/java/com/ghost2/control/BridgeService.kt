@@ -3,6 +3,7 @@ package com.ghost2.control
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Path
 import android.os.Bundle
 import android.os.Handler
@@ -153,6 +154,27 @@ class BridgeService : AccessibilityService() {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(intent)
                 true to "opened: $target"
+            }
+            "open_url" -> {
+                val raw = params.optString("url").trim()
+                val uri = try { Uri.parse(raw) } catch (e: Exception) { null }
+                if (uri == null || (uri.scheme != "http" && uri.scheme != "https")
+                    || uri.host.isNullOrEmpty()) {
+                    return false to "invalid url"
+                }
+                val host = uri.host!!.lowercase()
+                if (Regex("(pay|bank|wallet|upi|password|finance|loan|credit|debit)")
+                        .containsMatchIn(host)) {
+                    return false to "this page is blocked (money/password)"
+                }
+                val intent = Intent(Intent.ACTION_VIEW, uri)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try {
+                    startActivity(intent)
+                    true to "opened: $raw"
+                } catch (e: Exception) {
+                    false to "no browser found"
+                }
             }
             "read_screen" -> {
                 if (root == null) return false to "screen not found"
