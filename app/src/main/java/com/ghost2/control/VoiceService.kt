@@ -361,11 +361,11 @@ class VoiceService : Service() {
                     updateNotification(msg)
                     speakHindi(msg) { scheduleListening(150) }
                 } else {
-                    event("ghost", reply)
+                    event("ghost", reply.orEmpty())
                     event("status", "Ghost is speaking...")
                     updateNotification("Ghost is speaking...")
                     // Har jawab voice me, Hindi achhe se.
-                    speakHindi(reply) {
+                    speakHindi(reply.orEmpty()) {
                         event("status", "Voice ON — listening, speak")
                         scheduleListening(150)
                     }
