@@ -698,7 +698,7 @@ class MainActivity : Activity() {
             if (items == null || items.length() == 0) sb.append("Nothing yet.")
             for (i in 0 until (items?.length() ?: 0)) {
                 val a = items!!.getJSONObject(i)
-                sb.append(if (a.optString("type") == "seekha") LEARNED " else DONE ")
+                sb.append(if (a.optString("type") == "seekha") "LEARNED " else "DONE ")
                 sb.append(fmtTime(a.optLong("at"))).append("\n")
                 sb.append(a.optString("text")).append("\n")
                 val result = a.optString("result")
