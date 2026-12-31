@@ -446,7 +446,7 @@ class MainActivity : Activity() {
 
     private fun showChat() {
         val body = screenBody()
-        body.addView(label(Chat with Ghost2 — " + current.label))
+        body.addView(label("Chat with Ghost2 — " + current.label))
         val messagesBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -553,10 +553,10 @@ class MainActivity : Activity() {
         row.addView(voiceButton, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(row)
         body.addView(label(
-            Turn voice ON once — no button every time. " +
-                It keeps running in the background with another app open. " +
-                Ghost listens by herself, speaks every reply in Hindi voice, " +
-                then starts listening again. It will not stop by itself — " +
+            "Turn voice ON once — no button every time. " +
+                "It keeps running in the background with another app open. " +
+                "Ghost listens by herself, speaks every reply in Hindi voice, " +
+                "then starts listening again. It will not stop by itself — " +
                 "it stops only when you turn it off.", 12f))
         // Har jawab voice me aayega, isliye OFF wala toggle nahi hai.
         body.addView(label("Every reply comes in voice.", 12f))
@@ -566,9 +566,9 @@ class MainActivity : Activity() {
 
     private fun showCommand() {
         val body = screenBody()
-        body.addView(label(Give Ghost2 a command — " + current.label))
+        body.addView(label("Give Ghost2 a command — " + current.label))
         body.addView(label(
-            Runs at once: ban <ID>, unban <ID>, seekha: <lesson>. " +
+            "Runs at once: ban <ID>, unban <ID>, seekha: <lesson>. " +
                 "Other commands are recorded.", 13f))
         val cmd = input("Write a command")
         val out = label("", 15f)
@@ -586,7 +586,7 @@ class MainActivity : Activity() {
                 statusText.text = current.label +
                     " | active ban: " + json.optInt("active_bans") +
                     " | command: " + json.optInt("commands_done") +
-                     | learned: " + json.optInt("lessons_learned") +
+                     "| learned: " + json.optInt("lessons_learned") +
                     " | app problem: " + json.optInt("app_problems")
             }
         }
@@ -652,15 +652,15 @@ class MainActivity : Activity() {
                     if (uid.isNotEmpty() && uid != "null") uid
                     else "#" + b.optString("user_hash_short"))
                 if (b.optBoolean("permanent")) sb.append(" | permanent")
-                else if (!b.isNull("until")) sb.append( | until: ")
+                else if (!b.isNull("until")) sb.append(" | until: ")
                     .append(fmtTime(b.optLong("until")))
                 sb.append("\n  proof: rule=").append(proof.optString("rule"))
                 sb.append(", source=").append(proof.optString("source"))
                 val room = proof.optString("room_id")
                 if (room.isNotEmpty()) sb.append(", room=").append(room)
                 sb.append(", times=").append(proof.optInt("count"))
-                sb.append(\n  first: ").append(fmtTime(proof.optLong("first_at")))
-                sb.append( | last: ").append(fmtTime(proof.optLong("last_at")))
+                sb.append("\n  first: ").append(fmtTime(proof.optLong("first_at")))
+                sb.append(" | last: ").append(fmtTime(proof.optLong("last_at")))
                 sb.append("\n\n")
             }
             out.text = sb.toString()
@@ -669,7 +669,7 @@ class MainActivity : Activity() {
 
     private fun showActivity() {
         val body = screenBody()
-        body.addView(label(What Ghost2 learned / did — " + current.label))
+        body.addView(label("What Ghost2 learned / did — " + current.label))
         val lesson = input("Write a new lesson (it will be remembered)")
         body.addView(lesson)
         body.addView(actionButton("Teach") {
@@ -851,8 +851,8 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("ghost2", MODE_PRIVATE)
         body.addView(label("Phone Bridge — " + current.label))
         body.addView(label(
-            1) Turn ON Ghost2 Phone Bridge in Accessibility settings. " +
-                2) Turn the bridge ON here. Password/OTP/money stay blocked. " +
+            "1) Turn ON Ghost2 Phone Bridge in Accessibility settings. " +
+                "2) Turn the bridge ON here. Password/OTP/money stay blocked. " +
                 "A reply goes only after you approve the draft.", 13f))
         val out = label("", 14f)
         body.addView(actionButton("Open Accessibility settings") {
