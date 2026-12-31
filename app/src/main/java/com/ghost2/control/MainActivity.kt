@@ -1032,7 +1032,7 @@ class MainActivity : Activity() {
         // (2026-12-31): login ki zarurat nahi, owner ka session.
         val urlIn = input("URL (like https://example.com)")
         body.addView(urlIn)
-        body.addView(actionButton("Open in small chrome (webview)") {
+        body.addView(actionButton("Open in small Chrome (your real Chrome)") {
             api("POST", "/api/ghost2/phone/command", JSONObject()
                 .put("action", "open_webview")
                 .put("params", JSONObject()

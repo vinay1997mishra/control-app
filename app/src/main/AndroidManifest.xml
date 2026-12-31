@@ -29,12 +29,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Chota chrome page (2026-12-31): app ke andar hi chhota
-             browser, owner ke bolne par koi bhi page. -->
-        <activity
-            android:name=".WebViewActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
         <!-- Continuous voice: dusra app khula ho tab bhi background
              me sunegi-bolegi. Sirf owner band kare tab band. -->
         <service

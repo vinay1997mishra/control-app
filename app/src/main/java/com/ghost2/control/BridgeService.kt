@@ -266,7 +266,9 @@ class BridgeService : AccessibilityService() {
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ghost2")
                 true to "spoken"
             }
-            // Chota chrome page: app ke andar hi chhota browser (2026-12-31)
+            // Chota chrome ab owner ke asli Chrome se (Custom Tabs):
+            // asli Chrome + owner ka session, isliye web ko pata nahi
+            // chalta ki app/AI use kar raha hai (2026-12-31).
             "open_webview" -> {
                 val raw = params.optString("url").trim()
                 val uri = try { Uri.parse(raw) } catch (e: Exception) { null }
@@ -279,13 +281,7 @@ class BridgeService : AccessibilityService() {
                         .containsMatchIn(host)) {
                     return false to "this page is blocked (money/password)"
                 }
-                val i = Intent(this, WebViewActivity::class.java)
-                    .putExtra("url", raw)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                try {
-                    startActivity(i)
-                    true to "small chrome opened: $raw"
-                } catch (e: Exception) { false to "webview failed" }
+                openInRealChrome(uri, raw)
             }
             // Owner ke apne Chrome me: wahan login pehle se hai, dobara
             // login ki zarurat nahi (2026-12-31).
@@ -323,6 +319,34 @@ class BridgeService : AccessibilityService() {
                     "काटो", "कॉल समाप्त"))
             else -> false to "unknown action"
         }
+    }
+
+    /* Chota chrome: owner ke asli Chrome me (Custom Tabs) kholta hai.
+       Isse wahi Chrome + wahi login/session use hota hai jo owner
+       roz use karta hai, isliye koi location/security check nahi
+       aata aur web ko pata nahi chalta ki AI ne khola. Pehle Custom
+       Tabs, warna seedha Chrome, warna koi bhi browser. */
+    private fun openInRealChrome(uri: Uri, raw: String): Pair<Boolean, String> {
+        return try {
+            try {
+                val ct = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                    .setShowTitle(true)
+                    .build()
+                ct.intent.setPackage("com.android.chrome")
+                ct.launchUrl(this, uri)
+                true to "chrome opened: $raw"
+            } catch (e: Exception) {
+                val base = Intent(Intent.ACTION_VIEW, uri)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try {
+                    startActivity(Intent(base).setPackage("com.android.chrome"))
+                    true to "chrome opened: $raw"
+                } catch (e2: Exception) {
+                    startActivity(base)
+                    true to "browser opened: $raw"
+                }
+            }
+        } catch (e: Exception) { false to "no browser found" }
     }
 
     private fun collectText(node: AccessibilityNodeInfo, sb: StringBuilder) {
